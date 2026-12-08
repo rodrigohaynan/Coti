@@ -1,0 +1,836 @@
+// =====================================================================
+// Cotidiana Atende — painel de atendimento
+// =====================================================================
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { iniciar, responder, validarFluxo } from "./motor.js";
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./config.js";
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const raiz = document.getElementById("app");
+
+const ETAPAS = {
+  imobiliario: [
+    ["novo", "Novo"], ["atendimento", "Em atendimento"], ["visita", "Visita agendada"],
+    ["proposta", "Proposta"], ["fechado", "Fechado"], ["perdido", "Perdido"],
+  ],
+  juridico: [
+    ["novo", "Novo"], ["triagem", "Triagem"], ["consulta", "Consulta agendada"],
+    ["contratado", "Contratado"], ["nao_contratado", "Não contratado"],
+  ],
+  geral: [["novo", "Novo"], ["atendimento", "Em atendimento"], ["concluido", "Concluído"], ["perdido", "Perdido"]],
+};
+const STATUS = { bot: "Robô", aguardando: "Na fila", humano: "Em atendimento", encerrada: "Encerrada" };
+const FILTROS = [["aguardando", "Na fila"], ["humano", "Em atendimento"], ["bot", "Com o robô"], ["todas", "Todas"], ["encerrada", "Encerradas"]];
+
+const st = {
+  sessao: null,
+  empresas: [],
+  empresa: null,
+  aba: "conversas",
+  filtro: "aguardando",
+  conversas: [],
+  atual: null,
+  mensagens: [],
+  respostas: [],
+  imoveis: [],
+  canais: [],
+  canalRealtime: null,
+};
+
+// ---------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------
+function el(tag, attrs = {}, ...filhos) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "class") n.className = v;
+    else if (k === "value") n.value = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const f of filhos.flat()) {
+    if (f === null || f === undefined || f === false) continue;
+    n.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  }
+  return n;
+}
+
+let avisoTimer;
+function avisar(msg, erro = false) {
+  const a = document.getElementById("aviso");
+  a.textContent = msg;
+  a.className = "mostrar" + (erro ? " erro" : "");
+  clearTimeout(avisoTimer);
+  avisoTimer = setTimeout(() => (a.className = ""), 3500);
+}
+
+const hora = (d) => d ? new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+function quando(d) {
+  if (!d) return "";
+  const dt = new Date(d);
+  const hoje = new Date();
+  if (dt.toDateString() === hoje.toDateString()) return hora(d);
+  return dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+const iniciais = (nome) => (nome || "?").split(" ").filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("");
+const formatarFone = (wa) => {
+  const d = String(wa || "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) return `(${d.slice(2, 4)}) ${d.slice(4, -4)}-${d.slice(-4)}`;
+  return wa;
+};
+const nomeContato = (c) => c?.contatos?.nome || formatarFone(c?.contatos?.wa_id);
+const segmento = () => st.empresa?.segmento ?? "geral";
+const papel = () => st.empresa?.papel;
+const ehAdmin = () => ["dono", "admin"].includes(papel());
+
+function modal(titulo, conteudo, aoFechar) {
+  const fundo = el("div", { class: "modal-fundo", onclick: (e) => e.target === fundo && fechar() });
+  const fechar = () => { fundo.remove(); aoFechar?.(); };
+  fundo.append(el("div", { class: "modal", role: "dialog", "aria-label": titulo },
+    el("div", { class: "linha", style: "justify-content:space-between;margin-bottom:.6rem" },
+      el("h3", { style: "margin:0" }, titulo),
+      el("button", { class: "btn sec peq", onclick: fechar }, "Fechar")),
+    conteudo));
+  document.body.append(fundo);
+  return fechar;
+}
+
+async function erroDaFuncao(error) {
+  try {
+    const corpo = await error.context.json();
+    return corpo.mensagem || corpo.erro || error.message;
+  } catch {
+    return error.message;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Autenticação e empresa
+// ---------------------------------------------------------------------
+async function inicio() {
+  const { data } = await sb.auth.getSession();
+  st.sessao = data.session;
+  sb.auth.onAuthStateChange((_e, sessao) => {
+    const mudou = !!sessao !== !!st.sessao;
+    st.sessao = sessao;
+    if (mudou) carregarEmpresas();
+  });
+  await carregarEmpresas();
+}
+
+async function carregarEmpresas() {
+  if (!st.sessao) return telaLogin();
+  const { data, error } = await sb.from("membros")
+    .select("papel, empresas(id, nome, segmento, config)")
+    .eq("user_id", st.sessao.user.id);
+  if (error) return avisar(error.message, true);
+  st.empresas = (data ?? []).map((m) => ({ ...m.empresas, papel: m.papel }));
+  if (!st.empresas.length) return telaNovaEmpresa();
+  const salva = localStorage.getItem("empresa");
+  await trocarEmpresa(st.empresas.find((e) => e.id === salva)?.id ?? st.empresas[0].id);
+}
+
+function telaLogin() {
+  const email = el("input", { type: "email", autocomplete: "email", required: true });
+  const senha = el("input", { type: "password", autocomplete: "current-password", required: true, minlength: 6 });
+  const entrar = async (criar) => {
+    const fn = criar ? sb.auth.signUp : sb.auth.signInWithPassword;
+    const { error, data } = await fn.call(sb.auth, { email: email.value.trim(), password: senha.value });
+    if (error) return avisar(error.message, true);
+    if (criar && !data.session) avisar("Conta criada! Confirme pelo link enviado ao seu e-mail.");
+  };
+  raiz.replaceChildren(el("div", { class: "tela-login" },
+    el("form", { class: "cartao", onsubmit: (e) => { e.preventDefault(); entrar(false); } },
+      el("div", { class: "logo", style: "margin-bottom:.3rem" }, "Cotidiana ", el("span", {}, "Atende")),
+      el("p", { class: "muted", style: "margin:0 0 1.2rem" }, "Atendimento por WhatsApp com robô e equipe."),
+      el("div", { class: "campo" }, el("label", {}, "E-mail"), email),
+      el("div", { class: "campo" }, el("label", {}, "Senha"), senha),
+      el("div", { class: "linha" },
+        el("button", { class: "btn", type: "submit" }, "Entrar"),
+        el("button", { class: "btn sec", type: "button", onclick: () => entrar(true) }, "Criar conta")))));
+}
+
+function telaNovaEmpresa() {
+  const nome = el("input", { placeholder: "Ex.: Rodrigo Amaral Imóveis", required: true });
+  const seg = el("select", {},
+    el("option", { value: "imobiliario" }, "Imobiliário (corretor / imobiliária)"),
+    el("option", { value: "juridico" }, "Jurídico (escritório / advocacia)"),
+    el("option", { value: "geral" }, "Outro tipo de empresa"));
+  raiz.replaceChildren(el("div", { class: "tela-login" },
+    el("form", {
+      class: "cartao",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const { error } = await sb.rpc("criar_empresa", { p_nome: nome.value.trim(), p_segmento: seg.value });
+        if (error) return avisar(error.message, true);
+        await carregarEmpresas();
+      },
+    },
+    el("div", { class: "logo" }, "Vamos começar"),
+    el("p", { class: "muted" }, "Cadastre a empresa que vai atender pelo WhatsApp. O robô já vem com um roteiro pronto para o segmento."),
+    el("div", { class: "campo" }, el("label", {}, "Nome da empresa"), nome),
+    el("div", { class: "campo" }, el("label", {}, "Segmento"), seg),
+    el("div", { class: "linha" },
+      el("button", { class: "btn", type: "submit" }, "Criar empresa"),
+      el("button", { class: "btn sec", type: "button", onclick: () => sb.auth.signOut() }, "Sair")))));
+}
+
+async function trocarEmpresa(id) {
+  st.empresa = st.empresas.find((e) => e.id === id);
+  localStorage.setItem("empresa", id);
+  st.atual = null;
+  const [conv, resp, imov, can] = await Promise.all([
+    carregarConversas(false),
+    sb.from("respostas_rapidas").select("*").eq("empresa_id", id).order("atalho"),
+    sb.from("imoveis").select("*").eq("empresa_id", id).order("codigo"),
+    sb.from("canais_whatsapp").select("*").eq("empresa_id", id),
+  ]);
+  st.respostas = resp.data ?? [];
+  st.imoveis = imov.data ?? [];
+  st.canais = can.data ?? [];
+  st.filtro = st.conversas.some((c) => c.status === "aguardando") ? "aguardando" : "todas";
+  assinarTempoReal();
+  desenhar();
+}
+
+// ---------------------------------------------------------------------
+// Tempo real
+// ---------------------------------------------------------------------
+let recarregarTimer;
+function assinarTempoReal() {
+  if (st.canalRealtime) sb.removeChannel(st.canalRealtime);
+  const filtro = `empresa_id=eq.${st.empresa.id}`;
+  st.canalRealtime = sb.channel(`empresa-${st.empresa.id}`)
+    .on("postgres_changes", { event: "*", schema: "public", table: "conversas", filter: filtro }, () => {
+      clearTimeout(recarregarTimer);
+      recarregarTimer = setTimeout(() => carregarConversas(true), 300);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "mensagens", filter: filtro }, ({ new: m }) => {
+      if (!st.atual || m.conversa_id !== st.atual.id) return;
+      const i = st.mensagens.findIndex((x) => x.id === m.id);
+      if (i >= 0) st.mensagens[i] = m;
+      else st.mensagens.push(m);
+      desenharMensagens(true);
+      if (m.direcao === "entrada") sb.rpc("marcar_lida", { p_conversa: m.conversa_id });
+    })
+    .subscribe();
+}
+
+// ---------------------------------------------------------------------
+// Layout principal
+// ---------------------------------------------------------------------
+function desenhar() {
+  const naFila = st.conversas.filter((c) => c.status === "aguardando").length;
+  const abas = [
+    ["conversas", "💬", "Conversas", naFila],
+    ["leads", segmento() === "juridico" ? "📁" : "🎯", segmento() === "juridico" ? "Casos" : "Leads"],
+    ...(segmento() === "imobiliario" ? [["imoveis", "🏡", "Imóveis"]] : []),
+    ["config", "⚙️", "Ajustes"],
+  ];
+  const seletor = st.empresas.length > 1
+    ? el("select", { onchange: (e) => trocarEmpresa(e.target.value), "aria-label": "Empresa" },
+      st.empresas.map((e) => el("option", { value: e.id, selected: e.id === st.empresa.id }, e.nome)))
+    : el("span", { class: "nome-empresa" }, st.empresa.nome);
+
+  raiz.replaceChildren(el("div", { class: "app" },
+    el("header", { class: "topo" },
+      el("div", { class: "logo" }, "Cotidiana ", el("span", {}, "Atende")),
+      seletor,
+      el("div", { class: "espaco" }),
+      el("button", { class: "btn sec peq", onclick: () => sb.auth.signOut() }, "Sair")),
+    el("nav", { class: "abas" }, abas.map(([id, icone, rotulo, n]) =>
+      el("button", { class: st.aba === id ? "ativa" : "", onclick: () => { st.aba = id; desenhar(); } },
+        el("span", { class: "icone" }, icone), rotulo, n ? el("span", { class: "badge" }, n) : null))),
+    el("main", { id: "conteudo" })));
+  // no celular as abas ficam embaixo
+  if (matchMedia("(max-width: 899px)").matches) raiz.firstChild.append(raiz.querySelector(".abas"));
+
+  ({ conversas: paginaConversas, leads: paginaLeads, imoveis: paginaImoveis, config: paginaConfig })[st.aba]();
+}
+
+// ---------------------------------------------------------------------
+// Conversas
+// ---------------------------------------------------------------------
+async function carregarConversas(redesenhar) {
+  if (!st.empresa) return;
+  const { data, error } = await sb.from("conversas")
+    .select("*, contatos(nome, wa_id, tags)")
+    .eq("empresa_id", st.empresa.id)
+    .order("ultima_mensagem_em", { ascending: false, nullsFirst: false })
+    .limit(300);
+  if (error) return avisar(error.message, true);
+  st.conversas = data ?? [];
+  if (st.atual) st.atual = st.conversas.find((c) => c.id === st.atual.id) ?? st.atual;
+  if (redesenhar && st.aba === "conversas") {
+    desenharLista();
+    desenharTopoChat();
+    const badge = document.querySelector(".abas button .badge");
+    const n = st.conversas.filter((c) => c.status === "aguardando").length;
+    if (badge) badge.textContent = n || "";
+  }
+}
+
+function paginaConversas() {
+  document.getElementById("conteudo").replaceChildren(
+    el("div", { class: "conversas" + (st.atual ? " com-chat" : ""), id: "conversas" },
+      el("section", { class: "lista", id: "lista" }),
+      el("section", { class: "chat", id: "chat" })),
+  );
+  desenharLista();
+  desenharChat();
+}
+
+function desenharLista() {
+  const lista = document.getElementById("lista");
+  if (!lista) return;
+  const visiveis = st.conversas.filter((c) =>
+    st.filtro === "todas" ? c.status !== "encerrada" : c.status === st.filtro
+  );
+  lista.replaceChildren(
+    el("div", { class: "filtros" }, FILTROS.map(([id, rotulo]) => {
+      const n = id === "todas" ? 0 : st.conversas.filter((c) => c.status === id).length;
+      return el("button", { class: st.filtro === id ? "ativo" : "", onclick: () => { st.filtro = id; desenharLista(); } },
+        rotulo, n && id !== "encerrada" ? ` (${n})` : "");
+    })),
+    ...(visiveis.length
+      ? visiveis.map((c) =>
+        el("div", { class: "item-conversa" + (st.atual?.id === c.id ? " atual" : ""), onclick: () => abrirConversa(c) },
+          el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
+          el("div", { style: "min-width:0" },
+            el("div", { class: "nome" }, nomeContato(c)),
+            el("div", { class: "previa" }, c.ultima_mensagem ?? "")),
+          el("div", { class: "lado" },
+            quando(c.ultima_mensagem_em),
+            c.nao_lidas ? el("span", { class: "badge" }, c.nao_lidas) : el("span", { class: `pill ${c.status}` }, STATUS[c.status]))))
+      : [el("div", { class: "vazio" }, st.conversas.length ? "Nada por aqui neste filtro." : "Nenhuma conversa ainda. Quando alguém mandar mensagem no seu WhatsApp, ela aparece aqui.")]),
+  );
+}
+
+async function abrirConversa(c) {
+  st.atual = c;
+  st.mensagens = [];
+  document.getElementById("conversas")?.classList.add("com-chat");
+  desenharLista();
+  desenharChat();
+  const { data } = await sb.from("mensagens").select("*").eq("conversa_id", c.id).order("criado_em").limit(500);
+  st.mensagens = data ?? [];
+  desenharMensagens(true);
+  if (c.nao_lidas) {
+    await sb.rpc("marcar_lida", { p_conversa: c.id });
+    c.nao_lidas = 0;
+    desenharLista();
+  }
+}
+
+function desenharChat() {
+  const chat = document.getElementById("chat");
+  if (!chat) return;
+  if (!st.atual) {
+    chat.replaceChildren(el("div", { class: "vazio", style: "grid-row:1/-1;align-self:center" }, "Escolha uma conversa ao lado."));
+    return;
+  }
+  chat.replaceChildren(
+    el("div", { class: "chat-topo", id: "chat-topo" }),
+    el("div", { class: "mensagens", id: "mensagens" }),
+    el("div", { class: "compositor", id: "compositor" }),
+  );
+  desenharTopoChat();
+  desenharMensagens(true);
+  desenharCompositor();
+}
+
+function desenharTopoChat() {
+  const topo = document.getElementById("chat-topo");
+  if (!topo || !st.atual) return;
+  const c = st.atual;
+  const mudar = async (dados, msg) => {
+    const { error } = await sb.from("conversas").update(dados).eq("id", c.id);
+    if (error) return avisar(error.message, true);
+    Object.assign(c, dados);
+    avisar(msg);
+    desenharTopoChat();
+    desenharLista();
+  };
+  topo.replaceChildren(
+    el("button", {
+      class: "voltar", "aria-label": "Voltar", onclick: () => {
+        st.atual = null;
+        document.getElementById("conversas").classList.remove("com-chat");
+        desenharLista();
+      },
+    }, "‹"),
+    el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
+    el("div", { class: "quem" },
+      el("b", {}, nomeContato(c)),
+      el("span", { class: "muted" }, formatarFone(c.contatos?.wa_id), " · "),
+      el("span", { class: `pill ${c.status}` }, STATUS[c.status])),
+    c.status !== "humano" && c.status !== "encerrada"
+      ? el("button", { class: "btn peq", onclick: () => mudar({ status: "humano", atribuida_a: st.sessao.user.id }, "Você assumiu a conversa") }, "Assumir")
+      : null,
+    c.status !== "bot" && c.status !== "encerrada"
+      ? el("button", { class: "btn sec peq", onclick: () => mudar({ status: "bot", fluxo_estado: {}, atribuida_a: null }, "O robô volta a responder na próxima mensagem") }, "Devolver ao robô")
+      : null,
+    c.status !== "encerrada"
+      ? el("button", { class: "btn perigo peq", onclick: () => mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar")
+      : null,
+  );
+}
+
+let midiaCache = new Map();
+async function carregarMidia(m, alvo) {
+  try {
+    let url = midiaCache.get(m.id);
+    if (!url) {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch(`${SUPABASE_URL}/functions/v1/midia?mensagem_id=${m.id}`, {
+        headers: { Authorization: `Bearer ${data.session.access_token}`, apikey: SUPABASE_ANON_KEY },
+      });
+      if (!r.ok) throw new Error((await r.json()).erro);
+      url = URL.createObjectURL(await r.blob());
+      midiaCache.set(m.id, url);
+    }
+    const tipo = m.tipo;
+    alvo.replaceWith(
+      tipo === "image" || tipo === "sticker" ? el("img", { src: url, alt: "Imagem recebida" })
+        : tipo === "audio" ? el("audio", { src: url, controls: true })
+        : tipo === "video" ? el("video", { src: url, controls: true })
+        : el("a", { href: url, download: m.conteudo?.document?.filename ?? "arquivo" }, "⬇️ Baixar arquivo"),
+    );
+  } catch (e) {
+    avisar(e.message || "Não foi possível abrir a mídia", true);
+  }
+}
+
+function desenharMensagens(rolar) {
+  const area = document.getElementById("mensagens");
+  if (!area) return;
+  let diaAnterior = "";
+  const itens = [];
+  for (const m of st.mensagens) {
+    const dia = new Date(m.criado_em).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" });
+    if (dia !== diaAnterior) {
+      itens.push(el("div", { class: "separador" }, dia));
+      diaAnterior = dia;
+    }
+    const temMidia = m.direcao === "entrada" && m.conteudo?.midia_id;
+    const rotulos = { image: "📷 Ver imagem", audio: "🎤 Ouvir áudio", video: "🎬 Ver vídeo", document: "📄 Abrir documento", sticker: "Ver figurinha" };
+    const check = m.direcao === "saida"
+      ? el("span", { class: m.status === "lida" ? "lida" : m.status === "falhou" ? "falhou" : "", title: m.erro ?? "" },
+        { pendente: " ·", enviada: " ✓", entregue: " ✓✓", lida: " ✓✓", falhou: " ⚠ falhou" }[m.status] ?? "")
+      : null;
+    const btnMidia = temMidia ? el("button", { class: "btn sec peq", onclick: (e) => carregarMidia(m, e.currentTarget) }, rotulos[m.tipo] ?? "Abrir mídia") : null;
+    itens.push(el("div", { class: `bolha ${m.direcao}${m.autor === "bot" ? " bot" : ""}` },
+      btnMidia,
+      m.texto ?? (temMidia ? "" : `[${m.tipo}]`),
+      el("div", { class: "meta" }, m.autor === "bot" ? "🤖 " : "", hora(m.criado_em), check)));
+  }
+  area.replaceChildren(...itens);
+  if (rolar) area.scrollTop = area.scrollHeight;
+}
+
+function janelaAberta(c) {
+  return c.ultima_entrada_em && Date.now() - new Date(c.ultima_entrada_em).getTime() < 24 * 3600 * 1000;
+}
+
+async function enviarPainel(corpo) {
+  const { data, error } = await sb.functions.invoke("enviar-mensagem", { body: { conversa_id: st.atual.id, ...corpo } });
+  if (error) {
+    avisar(await erroDaFuncao(error), true);
+    return false;
+  }
+  if (data?.mensagem && !st.mensagens.some((m) => m.id === data.mensagem.id)) {
+    st.mensagens.push(data.mensagem);
+    desenharMensagens(true);
+  }
+  st.atual.status = "humano";
+  desenharTopoChat();
+  return true;
+}
+
+function desenharCompositor() {
+  const comp = document.getElementById("compositor");
+  if (!comp || !st.atual) return;
+  const c = st.atual;
+  if (c.status === "encerrada") {
+    comp.replaceChildren(el("div", { class: "muted" }, "Conversa encerrada. Se o cliente escrever de novo, uma nova conversa começa."));
+    return;
+  }
+  if (!janelaAberta(c)) {
+    const nome = el("input", { placeholder: "Nome do modelo aprovado (ex.: retorno_contato)" });
+    const params = el("input", { placeholder: "Variáveis separadas por | (opcional)" });
+    comp.replaceChildren(
+      el("div", { class: "aviso-janela" }, "Já se passaram 24h desde a última mensagem do cliente. Pela regra da Meta, agora só dá para enviar um modelo (template) aprovado."),
+      nome, params,
+      el("button", {
+        class: "btn", onclick: async () => {
+          if (!nome.value.trim()) return avisar("Informe o nome do modelo", true);
+          const ok = await enviarPainel({
+            template: { nome: nome.value.trim(), parametros: params.value ? params.value.split("|").map((s) => s.trim()) : [] },
+          });
+          if (ok) avisar("Modelo enviado");
+        },
+      }, "Enviar modelo"),
+    );
+    return;
+  }
+
+  const caixa = el("textarea", { rows: 1, placeholder: "Mensagem  ( / = respostas rápidas)" });
+  const sugestoes = el("div", { class: "sugestoes" });
+  const enviarTexto = async () => {
+    const texto = caixa.value.trim();
+    if (!texto) return;
+    caixa.value = "";
+    sugestoes.replaceChildren();
+    const ok = await enviarPainel({ texto });
+    if (!ok) caixa.value = texto;
+  };
+  caixa.addEventListener("input", () => {
+    caixa.style.height = "auto";
+    caixa.style.height = Math.min(caixa.scrollHeight, 160) + "px";
+    const m = caixa.value.match(/^\/(\S*)$/);
+    sugestoes.replaceChildren(...(m
+      ? st.respostas.filter((r) => r.atalho.toLowerCase().startsWith(m[1].toLowerCase())).slice(0, 5).map((r) =>
+        el("button", { onclick: () => { caixa.value = r.texto; sugestoes.replaceChildren(); caixa.focus(); } }, el("b", {}, "/" + r.atalho), " — ", r.texto.slice(0, 80)))
+      : []));
+  });
+  caixa.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) {
+      e.preventDefault();
+      enviarTexto();
+    }
+  });
+  const btnImovel = segmento() === "imobiliario" && st.imoveis.length
+    ? el("button", { class: "btn sec", title: "Enviar ficha de imóvel", onclick: escolherImovelParaEnviar }, "🏡")
+    : null;
+  comp.replaceChildren(sugestoes, el("div", { class: "linha" }, btnImovel, caixa, el("button", { class: "btn", onclick: enviarTexto }, "Enviar")));
+}
+
+function escolherImovelParaEnviar() {
+  const busca = el("input", { placeholder: "Buscar por código, bairro ou título" });
+  const lista = el("div");
+  const desenhar = () => {
+    const t = busca.value.toLowerCase();
+    lista.replaceChildren(...st.imoveis.filter((i) => i.ativo && `${i.codigo} ${i.titulo} ${i.bairro ?? ""}`.toLowerCase().includes(t)).map((i) =>
+      el("div", { class: "item-conversa", style: "grid-template-columns:1fr auto", onclick: async () => { fechar(); if (await enviarPainel({ imovel_id: i.id })) avisar("Ficha enviada"); } },
+        el("div", {}, el("b", {}, `${i.codigo} · ${i.titulo}`), el("div", { class: "muted" }, [i.bairro, i.cidade].filter(Boolean).join(" – "))),
+        el("span", { class: "muted" }, moeda(i.valor)))));
+  };
+  busca.addEventListener("input", desenhar);
+  desenhar();
+  const fechar = modal("Enviar imóvel", el("div", {}, busca, lista));
+}
+
+// ---------------------------------------------------------------------
+// Leads / casos
+// ---------------------------------------------------------------------
+async function paginaLeads() {
+  const cont = document.getElementById("conteudo");
+  cont.replaceChildren(el("div", { class: "pagina" }, el("p", { class: "muted" }, "Carregando…")));
+  const { data, error } = await sb.from("leads").select("*, contatos(nome, wa_id)")
+    .eq("empresa_id", st.empresa.id).order("criado_em", { ascending: false }).limit(500);
+  if (error) return avisar(error.message, true);
+  const etapas = ETAPAS[segmento()] ?? ETAPAS.geral;
+  const rotuloCampo = { interesse: "Interesse", motivo: "Motivo", tipo: "Tipo", regiao: "Região", faixa: "Faixa", pagamento: "Pagamento", area: "Área", nome_completo: "Nome", imovel: "Imóvel", assunto: "Assunto" };
+
+  const card = (l) => el("div", { class: "lead" },
+    el("b", {}, l.contatos?.nome || formatarFone(l.contatos?.wa_id)),
+    el("div", { class: "muted" }, new Date(l.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }), l.origem === "anuncio" ? " · 📣 anúncio" : ""),
+    el("div", {}, Object.entries(l.dados ?? {}).filter(([k, v]) => v && k !== "nome").map(([k, v]) =>
+      el("span", { class: "chip" }, `${rotuloCampo[k] ?? k}: ${v}`))),
+    el("select", {
+      onchange: async (e) => {
+        const { error } = await sb.from("leads").update({ etapa: e.target.value }).eq("id", l.id);
+        if (error) return avisar(error.message, true);
+        paginaLeads();
+      },
+    }, etapas.map(([id, r]) => el("option", { value: id, selected: l.etapa === id }, r))),
+    l.conversa_id
+      ? el("button", {
+        class: "btn sec peq", style: "margin-top:.5rem", onclick: () => {
+          const c = st.conversas.find((x) => x.id === l.conversa_id);
+          st.aba = "conversas";
+          st.filtro = c?.status === "encerrada" ? "encerrada" : (c ? (c.status === "bot" ? "bot" : c.status) : "todas");
+          desenhar();
+          if (c) abrirConversa(c);
+        },
+      }, "Abrir conversa")
+      : null);
+
+  cont.replaceChildren(el("div", { class: "pagina" },
+    el("h2", {}, segmento() === "juridico" ? "Casos" : "Funil de leads"),
+    (data ?? []).length
+      ? el("div", { class: "funil" }, etapas.map(([id, rotulo]) => {
+        const itens = data.filter((l) => l.etapa === id || (id === "novo" && !etapas.some(([e]) => e === l.etapa)));
+        return el("div", { class: "coluna" }, el("h3", {}, rotulo, el("span", {}, itens.length)), itens.map(card));
+      }))
+      : el("div", { class: "cartao vazio" }, "Os leads aparecem aqui quando o robô termina a qualificação.")));
+}
+
+// ---------------------------------------------------------------------
+// Imóveis
+// ---------------------------------------------------------------------
+const moeda = (v) => v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+
+function linkWhatsApp(imovel) {
+  const numero = (st.canais[0]?.numero_exibicao ?? "").replace(/\D/g, "");
+  const msg = encodeURIComponent(`Olá! Tenho interesse no imóvel cód. ${imovel.codigo}`);
+  return numero ? `https://wa.me/${numero}?text=${msg}` : null;
+}
+
+function paginaImoveis() {
+  const cont = document.getElementById("conteudo");
+  const copiar = async (i) => {
+    const link = linkWhatsApp(i);
+    if (!link) return avisar("Conecte um número de WhatsApp em Ajustes primeiro", true);
+    await navigator.clipboard.writeText(link);
+    avisar("Link copiado! Cole na bio, no post ou no story.");
+  };
+  cont.replaceChildren(el("div", { class: "pagina" },
+    el("div", { class: "linha", style: "justify-content:space-between;margin-bottom:1rem" },
+      el("h2", { style: "margin:0" }, "Imóveis"),
+      el("button", { class: "btn", onclick: () => formImovel() }, "+ Novo imóvel")),
+    el("p", { class: "muted" }, "Quando o cliente manda “cód. 123” no WhatsApp, o robô responde na hora com a ficha e a foto. Use o botão 🔗 para copiar o link pronto para o Instagram."),
+    st.imoveis.length
+      ? el("div", { class: "cartao", style: "overflow-x:auto" }, el("table", { class: "tabela" },
+        el("thead", {}, el("tr", {}, ["Cód.", "Imóvel", "Valor", ""].map((h) => el("th", {}, h)))),
+        el("tbody", {}, st.imoveis.map((i) => el("tr", { class: i.ativo ? "" : "inativo" },
+          el("td", {}, el("b", {}, i.codigo)),
+          el("td", {}, i.titulo, el("div", { class: "muted" }, [i.tipo, i.bairro, i.cidade].filter(Boolean).join(" · "))),
+          el("td", {}, moeda(i.valor), i.finalidade === "aluguel" ? "/mês" : ""),
+          el("td", { style: "white-space:nowrap" },
+            el("button", { class: "btn sec peq", title: "Copiar link do WhatsApp", onclick: () => copiar(i) }, "🔗"), " ",
+            el("button", { class: "btn sec peq", onclick: () => formImovel(i) }, "Editar")))))))
+      : el("div", { class: "cartao vazio" }, "Nenhum imóvel cadastrado ainda.")));
+}
+
+function formImovel(i = {}) {
+  const campos = {
+    codigo: el("input", { value: i.codigo ?? "", required: true, placeholder: "123" }),
+    titulo: el("input", { value: i.titulo ?? "", required: true, placeholder: "Casa 3 quartos no Tiradentes" }),
+    finalidade: el("select", {}, el("option", { value: "venda", selected: i.finalidade !== "aluguel" }, "Venda"), el("option", { value: "aluguel", selected: i.finalidade === "aluguel" }, "Aluguel")),
+    tipo: el("input", { value: i.tipo ?? "", placeholder: "Casa, Apartamento…" }),
+    bairro: el("input", { value: i.bairro ?? "" }),
+    cidade: el("input", { value: i.cidade ?? "" }),
+    valor: el("input", { type: "number", step: "1000", min: "0", value: i.valor ?? "" }),
+    quartos: el("input", { type: "number", min: "0", value: i.quartos ?? "" }),
+    area_m2: el("input", { type: "number", min: "0", step: "0.01", value: i.area_m2 ?? "" }),
+    foto_url: el("input", { type: "url", value: i.foto_url ?? "", placeholder: "https://… (link público da foto principal)" }),
+    link: el("input", { type: "url", value: i.link ?? "", placeholder: "Link com mais fotos (post, site…)" }),
+    descricao: el("textarea", { rows: 3 }, i.descricao ?? ""),
+    ativo: el("select", {}, el("option", { value: "true", selected: i.ativo !== false }, "Disponível"), el("option", { value: "false", selected: i.ativo === false }, "Indisponível")),
+  };
+  const rot = { codigo: "Código", titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", valor: "Valor (R$)", quartos: "Quartos", area_m2: "Área (m²)", foto_url: "Foto", link: "Link", descricao: "Descrição", ativo: "Situação" };
+  const campo = (k) => el("div", { class: "campo" }, el("label", {}, rot[k]), campos[k]);
+  const form = el("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const num = (v) => (v === "" ? null : Number(v));
+      const dados = {
+        empresa_id: st.empresa.id,
+        codigo: campos.codigo.value.trim(),
+        titulo: campos.titulo.value.trim(),
+        finalidade: campos.finalidade.value,
+        tipo: campos.tipo.value.trim() || null,
+        bairro: campos.bairro.value.trim() || null,
+        cidade: campos.cidade.value.trim() || null,
+        valor: num(campos.valor.value),
+        quartos: num(campos.quartos.value),
+        area_m2: num(campos.area_m2.value),
+        foto_url: campos.foto_url.value.trim() || null,
+        link: campos.link.value.trim() || null,
+        descricao: campos.descricao.value.trim() || null,
+        ativo: campos.ativo.value === "true",
+      };
+      const q = i.id ? sb.from("imoveis").update(dados).eq("id", i.id) : sb.from("imoveis").insert(dados);
+      const { error } = await q;
+      if (error) return avisar(error.code === "23505" ? "Já existe um imóvel com esse código" : error.message, true);
+      const { data } = await sb.from("imoveis").select("*").eq("empresa_id", st.empresa.id).order("codigo");
+      st.imoveis = data ?? [];
+      fechar();
+      avisar("Imóvel salvo");
+      paginaImoveis();
+    },
+  },
+  el("div", { class: "grade2" }, campo("codigo"), campo("finalidade")),
+  campo("titulo"),
+  el("div", { class: "grade2" }, campo("tipo"), campo("valor"), campo("bairro"), campo("cidade"), campo("quartos"), campo("area_m2")),
+  campo("foto_url"), campo("link"), campo("descricao"), campo("ativo"),
+  el("button", { class: "btn", type: "submit" }, "Salvar"));
+  const fechar = modal(i.id ? `Editar imóvel ${i.codigo}` : "Novo imóvel", form);
+}
+
+// ---------------------------------------------------------------------
+// Ajustes
+// ---------------------------------------------------------------------
+async function paginaConfig() {
+  const cont = document.getElementById("conteudo");
+  const pagina = el("div", { class: "pagina" }, el("h2", {}, "Ajustes"));
+  cont.replaceChildren(pagina);
+  pagina.append(cartaoEmpresa(), cartaoCanal(), await cartaoRobo(), cartaoRespostas());
+}
+
+function cartaoEmpresa() {
+  const nomeExib = el("input", { value: st.empresa.config?.nome_exibicao ?? "", placeholder: st.empresa.nome });
+  return el("div", { class: "cartao" },
+    el("h3", { style: "margin-top:0" }, "Empresa"),
+    el("div", { class: "campo" }, el("label", {}, "Nome que o robô usa na saudação"), nomeExib),
+    el("button", {
+      class: "btn", disabled: !ehAdmin(), onclick: async () => {
+        const config = { ...(st.empresa.config ?? {}), nome_exibicao: nomeExib.value.trim() || undefined };
+        const { error } = await sb.from("empresas").update({ config }).eq("id", st.empresa.id);
+        if (error) return avisar(error.message, true);
+        st.empresa.config = config;
+        avisar("Salvo");
+      },
+    }, "Salvar"));
+}
+
+function cartaoCanal() {
+  const pnid = el("input", { placeholder: "Phone number ID" });
+  const waba = el("input", { placeholder: "WhatsApp Business Account ID" });
+  const token = el("input", { type: "password", placeholder: "Token permanente (usuário do sistema)" });
+  return el("div", { class: "cartao" },
+    el("h3", { style: "margin-top:0" }, "Número de WhatsApp"),
+    st.canais.length
+      ? st.canais.map((c) => el("p", {}, "✅ ", el("b", {}, c.numero_exibicao ?? c.phone_number_id), c.nome ? ` — ${c.nome}` : "", el("span", { class: "muted" }, ` (ID ${c.phone_number_id})`)))
+      : el("p", { class: "muted" }, "Nenhum número conectado ainda. Os dados ficam no painel da Meta (developers.facebook.com → seu app → WhatsApp → Configuração da API)."),
+    ehAdmin()
+      ? el("details", {}, el("summary", { style: "cursor:pointer;font-weight:600;margin-bottom:.8rem" }, st.canais.length ? "Trocar ou adicionar número" : "Conectar número"),
+        el("div", { class: "campo" }, el("label", {}, "Phone number ID"), pnid),
+        el("div", { class: "campo" }, el("label", {}, "WABA ID"), waba),
+        el("div", { class: "campo" }, el("label", {}, "Token de acesso"), token),
+        el("button", {
+          class: "btn", onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            const { data, error } = await sb.functions.invoke("configurar-canal", {
+              body: { empresa_id: st.empresa.id, phone_number_id: pnid.value.trim(), waba_id: waba.value.trim(), access_token: token.value.trim() },
+            });
+            e.currentTarget.disabled = false;
+            if (error) return avisar(await erroDaFuncao(error), true);
+            st.canais = [...st.canais.filter((c) => c.id !== data.canal.id), data.canal];
+            avisar("Número conectado!");
+            paginaConfig();
+          },
+        }, "Conectar"))
+      : null);
+}
+
+async function cartaoRobo() {
+  const modelos = await fetch("modelos.json").then((r) => r.json());
+  const { data: fluxos } = await sb.from("fluxos").select("*").eq("empresa_id", st.empresa.id).eq("gatilho", "padrao").order("criado_em").limit(1);
+  const atual = fluxos?.[0];
+  const editor = el("textarea", { class: "codigo", spellcheck: "false" }, JSON.stringify(atual?.definicao ?? modelos[segmento()] ?? modelos.geral, null, 2));
+  const status = el("p", { class: "muted" }, atual ? "Usando o roteiro personalizado da empresa." : "Usando o roteiro padrão do segmento. Edite e salve para personalizar.");
+
+  const ler = () => {
+    try {
+      const f = JSON.parse(editor.value);
+      const erros = validarFluxo(f);
+      if (erros.length) {
+        avisar(erros[0], true);
+        status.textContent = "⚠ " + erros.join(" • ");
+        return null;
+      }
+      return f;
+    } catch (e) {
+      avisar("JSON inválido: " + e.message, true);
+      return null;
+    }
+  };
+
+  return el("div", { class: "cartao" },
+    el("h3", { style: "margin-top:0" }, "Roteiro do robô"),
+    el("p", { class: "muted" }, "Cada passo é uma mensagem, pergunta, botões (até 3) ou lista (até 10). Use {{nome}} e {{empresa}} nos textos e as variáveis salvas (ex.: {{regiao}})."),
+    status,
+    editor,
+    el("div", { class: "linha", style: "margin-top:.8rem" },
+      el("button", { class: "btn sec", onclick: () => { const f = ler(); if (f) simular(f); } }, "▶ Testar"),
+      el("button", {
+        class: "btn sec", onclick: () => {
+          editor.value = JSON.stringify(modelos[segmento()] ?? modelos.geral, null, 2);
+          avisar("Modelo padrão carregado (ainda não salvo)");
+        },
+      }, "Restaurar padrão"),
+      el("button", {
+        class: "btn", disabled: !ehAdmin(), onclick: async () => {
+          const definicao = ler();
+          if (!definicao) return;
+          const q = atual
+            ? sb.from("fluxos").update({ definicao }).eq("id", atual.id)
+            : sb.from("fluxos").insert({ empresa_id: st.empresa.id, nome: "Principal", gatilho: "padrao", definicao });
+          const { error } = await q;
+          if (error) return avisar(error.message, true);
+          avisar("Roteiro salvo! Vale para as próximas conversas.");
+          paginaConfig();
+        },
+      }, "Salvar roteiro")));
+}
+
+function simular(fluxo) {
+  const area = el("div", { class: "simulador" });
+  const entrada = el("input", { placeholder: "Responda como se fosse o cliente…" });
+  const vars = { nome: "Ana", nome_virgula: ", Ana", empresa: st.empresa.config?.nome_exibicao || st.empresa.nome };
+  let estado = null;
+  let finalizado = false;
+
+  const mostrar = (r) => {
+    for (const s of r.saidas) {
+      const b = el("div", { class: "bolha bot" }, s.texto);
+      if (s.tipo !== "texto") {
+        b.append(el("div", { class: "opcoes-bot" }, s.opcoes.map((o) => el("button", { onclick: () => enviar({ id_opcao: o.id, texto: o.titulo }) }, o.titulo))));
+      }
+      area.append(b);
+    }
+    for (const e of r.efeitos) {
+      const txt = e.tipo === "criar_lead" ? `📋 Lead criado: ${Object.entries(e.dados).filter(([k]) => !["nome_virgula", "empresa"].includes(k)).map(([k, v]) => `${k}=${v}`).join(", ")}`
+        : e.tipo === "transferir" ? "👤 Conversa vai para a fila do atendente"
+        : e.tipo === "encerrar" ? "🔚 Conversa encerrada" : `🏷 Etiqueta: ${e.valor}`;
+      area.append(el("div", { class: "separador" }, txt));
+    }
+    estado = r.estado;
+    finalizado = r.finalizado;
+    area.scrollTop = area.scrollHeight;
+  };
+  const enviar = (ent) => {
+    if (finalizado) return avisar("O robô já terminou. Clique em Recomeçar.");
+    area.append(el("div", { class: "bolha saida" }, ent.texto));
+    try { mostrar(responder(fluxo, estado, ent)); } catch (e) { avisar(e.message, true); }
+  };
+  const recomecar = () => { area.replaceChildren(); try { mostrar(iniciar(fluxo, { ...vars })); } catch (e) { avisar(e.message, true); } };
+
+  modal("Testar roteiro", el("div", {},
+    area,
+    el("form", { class: "linha", style: "flex-wrap:nowrap", onsubmit: (e) => { e.preventDefault(); if (entrada.value.trim()) { enviar({ texto: entrada.value.trim() }); entrada.value = ""; } } },
+      entrada, el("button", { class: "btn", type: "submit" }, "Enviar")),
+    el("button", { class: "btn sec peq", style: "margin-top:.6rem", onclick: recomecar }, "Recomeçar")));
+  recomecar();
+}
+
+function cartaoRespostas() {
+  const atalho = el("input", { placeholder: "atalho (ex.: docs)" });
+  const texto = el("textarea", { rows: 2, placeholder: "Texto da resposta" });
+  const recarregar = async () => {
+    const { data } = await sb.from("respostas_rapidas").select("*").eq("empresa_id", st.empresa.id).order("atalho");
+    st.respostas = data ?? [];
+    paginaConfig();
+  };
+  return el("div", { class: "cartao" },
+    el("h3", { style: "margin-top:0" }, "Respostas rápidas"),
+    el("p", { class: "muted" }, "No chat, digite / e o atalho para inserir o texto."),
+    st.respostas.map((r) => el("div", { class: "linha", style: "justify-content:space-between;border-bottom:1px solid #f0ede6;padding:.4rem 0" },
+      el("div", { style: "flex:1;min-width:0" }, el("b", {}, "/" + r.atalho), el("div", { class: "muted" }, r.texto)),
+      el("button", { class: "btn perigo peq", onclick: async () => { await sb.from("respostas_rapidas").delete().eq("id", r.id); recarregar(); } }, "Excluir"))),
+    el("div", { style: "margin-top:.8rem" },
+      el("div", { class: "campo" }, atalho), el("div", { class: "campo" }, texto),
+      el("button", {
+        class: "btn", onclick: async () => {
+          if (!atalho.value.trim() || !texto.value.trim()) return avisar("Preencha atalho e texto", true);
+          const { error } = await sb.from("respostas_rapidas").insert({ empresa_id: st.empresa.id, atalho: atalho.value.trim().replace(/^\//, ""), texto: texto.value.trim() });
+          if (error) return avisar(error.code === "23505" ? "Esse atalho já existe" : error.message, true);
+          recarregar();
+        },
+      }, "Adicionar")));
+}
+
+inicio();

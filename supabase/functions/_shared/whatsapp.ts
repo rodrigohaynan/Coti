@@ -1,0 +1,286 @@
+// =====================================================================
+// WhatsApp Cloud API: leitura do webhook, assinatura e envio.
+// As funções de montagem/leitura são puras e testadas.
+// =====================================================================
+import type { Opcao, Saida } from "./motor.ts";
+
+export const GRAPH_VERSION = Deno.env.get("WA_GRAPH_VERSION") ?? "v24.0";
+// WA_GRAPH_BASE permite apontar para um simulador em testes
+const GRAPH = `${Deno.env.get("WA_GRAPH_BASE") ?? "https://graph.facebook.com"}/${GRAPH_VERSION}`;
+
+// ---------------------------------------------------------------------
+// Webhook: eventos normalizados
+// ---------------------------------------------------------------------
+export interface MensagemRecebida {
+  tipo: "mensagem";
+  phone_number_id: string;
+  wa_id: string;
+  nome?: string;
+  wa_message_id: string;
+  timestamp: number;
+  formato: string; // text, interactive, image, audio...
+  texto?: string; // texto digitado, título do botão ou legenda
+  id_opcao?: string; // id do botão/lista clicado
+  midia_id?: string;
+  referral?: Record<string, unknown>; // veio de anúncio Click-to-WhatsApp
+  bruto: Record<string, unknown>;
+}
+
+export interface StatusRecebido {
+  tipo: "status";
+  phone_number_id: string;
+  wa_message_id: string;
+  status: "enviada" | "entregue" | "lida" | "falhou";
+  erro?: string;
+}
+
+export type EventoWhatsApp = MensagemRecebida | StatusRecebido;
+
+const MAPA_STATUS: Record<string, StatusRecebido["status"]> = {
+  sent: "enviada",
+  delivered: "entregue",
+  read: "lida",
+  failed: "falhou",
+};
+
+const ROTULO_MIDIA: Record<string, string> = {
+  image: "📷 Imagem",
+  audio: "🎤 Áudio",
+  video: "🎬 Vídeo",
+  document: "📄 Documento",
+  sticker: "Figurinha",
+  location: "📍 Localização",
+  contacts: "👤 Contato",
+};
+
+// deno-lint-ignore no-explicit-any
+type Qualquer = any;
+
+export function extrairEventos(corpo: Qualquer): EventoWhatsApp[] {
+  const eventos: EventoWhatsApp[] = [];
+  if (corpo?.object !== "whatsapp_business_account") return eventos;
+
+  for (const entry of corpo.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field !== "messages") continue;
+      const v = change.value ?? {};
+      const phone_number_id: string = v.metadata?.phone_number_id;
+      const nomes = new Map<string, string>();
+      for (const c of v.contacts ?? []) nomes.set(c.wa_id, c.profile?.name);
+
+      for (const m of v.messages ?? []) {
+        const ev: MensagemRecebida = {
+          tipo: "mensagem",
+          phone_number_id,
+          wa_id: m.from,
+          nome: nomes.get(m.from),
+          wa_message_id: m.id,
+          timestamp: Number(m.timestamp) || Math.floor(Date.now() / 1000),
+          formato: m.type,
+          referral: m.referral,
+          bruto: m,
+        };
+        switch (m.type) {
+          case "text":
+            ev.texto = m.text?.body;
+            break;
+          case "interactive": {
+            const r = m.interactive?.button_reply ?? m.interactive?.list_reply;
+            ev.texto = r?.title;
+            ev.id_opcao = r?.id;
+            break;
+          }
+          case "button": // resposta rápida de template
+            ev.texto = m.button?.text;
+            ev.id_opcao = m.button?.payload;
+            break;
+          case "image":
+          case "video":
+          case "document":
+          case "audio":
+          case "sticker":
+            ev.midia_id = m[m.type]?.id;
+            ev.texto = m[m.type]?.caption;
+            break;
+          case "location":
+            ev.texto = [m.location?.name, m.location?.address].filter(Boolean).join(" — ") ||
+              `${m.location?.latitude},${m.location?.longitude}`;
+            break;
+        }
+        eventos.push(ev);
+      }
+
+      for (const s of v.statuses ?? []) {
+        const status = MAPA_STATUS[s.status];
+        if (!status) continue;
+        const erro = s.errors?.[0];
+        eventos.push({
+          tipo: "status",
+          phone_number_id,
+          wa_message_id: s.id,
+          status,
+          erro: erro ? `${erro.code ?? ""} ${erro.title ?? ""} ${erro.error_data?.details ?? ""}`.trim() : undefined,
+        });
+      }
+    }
+  }
+  return eventos;
+}
+
+/** Texto curto para listar a mensagem no painel. */
+export function resumoMensagem(ev: MensagemRecebida): string {
+  if (ev.texto) return ev.texto;
+  return ROTULO_MIDIA[ev.formato] ?? "Mensagem";
+}
+
+// ---------------------------------------------------------------------
+// Assinatura X-Hub-Signature-256
+// ---------------------------------------------------------------------
+export async function assinaturaValida(
+  corpoBruto: string,
+  cabecalho: string | null,
+  segredo: string,
+): Promise<boolean> {
+  if (!cabecalho?.startsWith("sha256=")) return false;
+  const chave = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(segredo),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const assinatura = await crypto.subtle.sign("HMAC", chave, new TextEncoder().encode(corpoBruto));
+  const esperado = Array.from(new Uint8Array(assinatura)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const recebido = cabecalho.slice(7);
+  if (recebido.length !== esperado.length) return false;
+  let dif = 0;
+  for (let i = 0; i < esperado.length; i++) dif |= esperado.charCodeAt(i) ^ recebido.charCodeAt(i);
+  return dif === 0;
+}
+
+// ---------------------------------------------------------------------
+// Montagem de mensagens de saída
+// ---------------------------------------------------------------------
+const corta = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+export function payloadSaida(para: string, saida: Saida): Record<string, unknown> {
+  const base = { messaging_product: "whatsapp", recipient_type: "individual", to: para };
+  if (saida.tipo === "texto") {
+    return { ...base, type: "text", text: { body: corta(saida.texto, 4096), preview_url: true } };
+  }
+  if (saida.tipo === "botoes") {
+    return {
+      ...base,
+      type: "interactive",
+      interactive: {
+        type: "button",
+        body: { text: corta(saida.texto, 1024) },
+        action: {
+          buttons: saida.opcoes.slice(0, 3).map((o: Opcao) => ({
+            type: "reply",
+            reply: { id: o.id, title: corta(o.titulo, 20) },
+          })),
+        },
+      },
+    };
+  }
+  return {
+    ...base,
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: corta(saida.texto, 1024) },
+      action: {
+        button: corta(saida.botao, 20),
+        sections: [{
+          title: "Opções",
+          rows: saida.opcoes.slice(0, 10).map((o: Opcao) => ({
+            id: o.id,
+            title: corta(o.titulo, 24),
+            ...(o.descricao ? { description: corta(o.descricao, 72) } : {}),
+          })),
+        }],
+      },
+    },
+  };
+}
+
+export function payloadImagem(para: string, link: string, legenda?: string) {
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: para,
+    type: "image",
+    image: { link, ...(legenda ? { caption: corta(legenda, 1024) } : {}) },
+  };
+}
+
+export function payloadTemplate(para: string, nome: string, idioma = "pt_BR", parametros: string[] = []) {
+  return {
+    messaging_product: "whatsapp",
+    to: para,
+    type: "template",
+    template: {
+      name: nome,
+      language: { code: idioma },
+      ...(parametros.length
+        ? { components: [{ type: "body", parameters: parametros.map((text) => ({ type: "text", text })) }] }
+        : {}),
+    },
+  };
+}
+
+/** Texto legível de uma saída, para gravar no histórico. */
+export function textoDaSaida(saida: Saida): string {
+  if (saida.tipo === "texto") return saida.texto;
+  return `${saida.texto}\n${saida.opcoes.map((o, i) => `${i + 1}. ${o.titulo}`).join("\n")}`;
+}
+
+// ---------------------------------------------------------------------
+// Chamadas à Graph API
+// ---------------------------------------------------------------------
+export class ErroWhatsApp extends Error {
+  constructor(message: string, public codigo?: number, public detalhes?: unknown) {
+    super(message);
+  }
+}
+
+async function graph(caminho: string, token: string, init: RequestInit = {}): Promise<Qualquer> {
+  const resp = await fetch(`${GRAPH}/${caminho}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const e = json?.error ?? {};
+    throw new ErroWhatsApp(e.error_user_msg ?? e.message ?? `Erro HTTP ${resp.status}`, e.code, json);
+  }
+  return json;
+}
+
+/** Envia e devolve o wamid gerado pela Meta. */
+export async function enviar(phoneNumberId: string, token: string, payload: unknown): Promise<string> {
+  const r = await graph(`${phoneNumberId}/messages`, token, { method: "POST", body: JSON.stringify(payload) });
+  return r?.messages?.[0]?.id;
+}
+
+export async function marcarComoLida(phoneNumberId: string, token: string, waMessageId: string) {
+  await graph(`${phoneNumberId}/messages`, token, {
+    method: "POST",
+    body: JSON.stringify({ messaging_product: "whatsapp", status: "read", message_id: waMessageId }),
+  });
+}
+
+export async function dadosDoNumero(phoneNumberId: string, token: string) {
+  return await graph(`${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`, token);
+}
+
+export async function assinarWebhookDaWaba(wabaId: string, token: string) {
+  return await graph(`${wabaId}/subscribed_apps`, token, { method: "POST" });
+}
+
+/** Busca a URL temporária de uma mídia recebida e baixa o arquivo. */
+export async function baixarMidia(midiaId: string, token: string): Promise<Response> {
+  const info = await graph(midiaId, token);
+  return await fetch(info.url, { headers: { Authorization: `Bearer ${token}` } });
+}

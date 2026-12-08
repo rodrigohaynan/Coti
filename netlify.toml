@@ -1,0 +1,12 @@
+# Painel publicado no Netlify. Defina SUPABASE_URL e SUPABASE_ANON_KEY
+# em Site settings → Environment variables; o build gera painel/config.js.
+[build]
+  publish = "painel"
+  command = "printf 'export const SUPABASE_URL = \"%s\";\\nexport const SUPABASE_ANON_KEY = \"%s\";\\n' \"$SUPABASE_URL\" \"$SUPABASE_ANON_KEY\" > painel/config.js"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"

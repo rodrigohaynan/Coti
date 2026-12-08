@@ -1,0 +1,259 @@
+// =====================================================================
+// Webhook do WhatsApp Cloud API
+//  GET  -> verificação do endpoint pela Meta
+//  POST -> mensagens recebidas e status de entrega
+// (lógica; o servidor fica em index.ts)
+// =====================================================================
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import {
+  assinaturaValida,
+  enviar,
+  extrairEventos,
+  marcarComoLida,
+  type MensagemRecebida,
+  payloadImagem,
+  payloadSaida,
+  resumoMensagem,
+  textoDaSaida,
+} from "../_shared/whatsapp.ts";
+import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
+import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
+import { fichaDoImovel } from "../_shared/imoveis.ts";
+
+export async function tratarRequisicao(req: Request, db: SupabaseClient): Promise<Response> {
+  const VERIFY_TOKEN = Deno.env.get("WA_VERIFY_TOKEN") ?? "";
+  const APP_SECRET = Deno.env.get("WA_APP_SECRET") ?? "";
+  const url = new URL(req.url);
+
+  if (req.method === "GET") {
+    const ok = url.searchParams.get("hub.mode") === "subscribe" &&
+      VERIFY_TOKEN && url.searchParams.get("hub.verify_token") === VERIFY_TOKEN;
+    return ok
+      ? new Response(url.searchParams.get("hub.challenge") ?? "", { status: 200 })
+      : new Response("Token de verificação inválido", { status: 403 });
+  }
+  if (req.method !== "POST") return new Response("Método não permitido", { status: 405 });
+
+  const bruto = await req.text();
+  if (!APP_SECRET || !(await assinaturaValida(bruto, req.headers.get("x-hub-signature-256"), APP_SECRET))) {
+    return new Response("Assinatura inválida", { status: 401 });
+  }
+
+  let corpo: unknown;
+  try {
+    corpo = JSON.parse(bruto);
+  } catch {
+    return new Response("JSON inválido", { status: 400 });
+  }
+
+  for (const ev of extrairEventos(corpo)) {
+    try {
+      if (ev.tipo === "status") {
+        await db.rpc("atualizar_status_mensagem", { p_wamid: ev.wa_message_id, p_status: ev.status, p_erro: ev.erro ?? null });
+      } else {
+        await processarMensagem(db, ev);
+      }
+    } catch (e) {
+      console.error("Falha ao processar evento", e);
+      await db.from("webhook_eventos").insert({ corpo: corpo as object, erro: String((e as Error)?.stack ?? e) });
+    }
+  }
+  // A Meta reenvia se não receber 200; erros ficam em webhook_eventos.
+  return new Response("ok", { status: 200 });
+}
+
+// ---------------------------------------------------------------------
+async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
+  // 1) Canal e empresa
+  const { data: canal } = await db
+    .from("canais_whatsapp")
+    .select("id, empresa_id, ativo, empresas(nome, segmento, config)")
+    .eq("phone_number_id", ev.phone_number_id)
+    .maybeSingle();
+  if (!canal || !canal.ativo) return;
+  // deno-lint-ignore no-explicit-any
+  const empresa = canal.empresas as any;
+
+  const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", canal.id).single();
+  const token: string = segredo!.access_token;
+
+  // 2) Contato
+  const { data: contato, error: erroContato } = await db
+    .from("contatos")
+    .upsert({ empresa_id: canal.empresa_id, wa_id: ev.wa_id }, { onConflict: "empresa_id,wa_id" })
+    .select("id, nome, tags")
+    .single();
+  if (erroContato) throw erroContato;
+  if (!contato.nome && ev.nome) {
+    await db.from("contatos").update({ nome: ev.nome }).eq("id", contato.id);
+    contato.nome = ev.nome;
+  }
+
+  // 3) Conversa aberta (ou nova)
+  const conversa = await conversaAberta(db, canal.empresa_id, contato.id, canal.id);
+
+  // 4) Grava a mensagem (ignora reentregas da Meta)
+  const quando = new Date(ev.timestamp * 1000).toISOString();
+  const { data: inserida, error: erroMsg } = await db
+    .from("mensagens")
+    .upsert({
+      empresa_id: canal.empresa_id,
+      conversa_id: conversa.id,
+      direcao: "entrada",
+      autor: "contato",
+      tipo: ev.formato,
+      texto: ev.texto ?? null,
+      conteudo: { ...ev.bruto, ...(ev.midia_id ? { midia_id: ev.midia_id } : {}) },
+      wa_message_id: ev.wa_message_id,
+      status: "recebida",
+      criado_em: quando,
+    }, { onConflict: "wa_message_id", ignoreDuplicates: true })
+    .select("id");
+  if (erroMsg) throw erroMsg;
+  if (!inserida?.length) return; // duplicada
+
+  await db.rpc("registrar_entrada", { p_conversa: conversa.id, p_texto: resumoMensagem(ev), p_quando: quando });
+
+  if (ev.referral) {
+    await db.from("contatos").update({ dados: { origem_anuncio: ev.referral } }).eq("id", contato.id);
+  }
+
+  // 5) Robô
+  if (conversa.status !== "bot") return;
+
+  const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string) => {
+    let wamid: string | null = null;
+    let erro: string | null = null;
+    try {
+      wamid = await enviar(ev.phone_number_id, token, payload);
+    } catch (e) {
+      erro = String((e as Error).message ?? e);
+    }
+    await db.from("mensagens").insert({
+      empresa_id: canal.empresa_id,
+      conversa_id: conversa.id,
+      direcao: "saida",
+      autor: "bot",
+      tipo,
+      texto,
+      conteudo: payload,
+      wa_message_id: wamid,
+      status: erro ? "falhou" : "enviada",
+      erro,
+    });
+    await db.from("conversas")
+      .update({ ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: new Date().toISOString() })
+      .eq("id", conversa.id);
+  };
+
+  marcarComoLida(ev.phone_number_id, token, ev.wa_message_id).catch(() => {});
+
+  const estadoAtual = (conversa.fluxo_estado ?? {}) as Estado & { iniciado?: boolean };
+  const primeiroNome = (contato.nome ?? "").split(" ")[0];
+  const vars: Record<string, string> = {
+    nome: primeiroNome,
+    nome_virgula: primeiroNome ? `, ${primeiroNome}` : "",
+    empresa: empresa?.config?.nome_exibicao ?? empresa?.nome ?? "",
+    ...(estadoAtual.vars ?? {}),
+  };
+
+  // 5a) Pedido de imóvel por código ("Tenho interesse no imóvel cód. 123")
+  const codigo = empresa?.segmento === "imobiliario" ? detectarCodigoImovel(ev.texto) : null;
+  if (codigo) {
+    const { data: imovel } = await db.from("imoveis")
+      .select("*").eq("empresa_id", canal.empresa_id).ilike("codigo", codigo).eq("ativo", true).maybeSingle();
+    if (imovel) {
+      const ficha = fichaDoImovel(imovel);
+      const payload = imovel.foto_url
+        ? payloadImagem(ev.wa_id, imovel.foto_url, ficha)
+        : payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha });
+      await enviarSaida(payload, ficha, imovel.foto_url ? "image" : "texto");
+      vars.imovel = `${imovel.codigo} – ${imovel.titulo}`;
+      if (estadoAtual.iniciado) {
+        // já estava no meio do fluxo: só guarda o imóvel e espera a resposta
+        await db.from("conversas").update({ fluxo_estado: { ...estadoAtual, vars } }).eq("id", conversa.id);
+        return;
+      }
+    }
+  }
+
+  // 5b) Escolhe e executa o fluxo
+  const { fluxo, fluxoId } = await escolherFluxo(db, canal.empresa_id, empresa?.segmento, conversa.fluxo_id, ev.texto);
+  const resultado: Resultado = estadoAtual.iniciado
+    ? responder(fluxo, { ...estadoAtual, vars }, { texto: ev.texto, id_opcao: ev.id_opcao })
+    : iniciar(fluxo, vars);
+
+  for (const s of resultado.saidas) {
+    await enviarSaida(payloadSaida(ev.wa_id, s), textoDaSaida(s), s.tipo === "texto" ? "texto" : "interactive");
+  }
+
+  const atualizacao: Record<string, unknown> = {
+    fluxo_id: fluxoId,
+    fluxo_estado: { ...resultado.estado, iniciado: !resultado.finalizado },
+  };
+  for (const ef of resultado.efeitos) {
+    if (ef.tipo === "criar_lead") {
+      const { nome_virgula: _a, empresa: _b, ...dados } = ef.dados;
+      await db.from("leads").insert({
+        empresa_id: canal.empresa_id,
+        contato_id: contato.id,
+        conversa_id: conversa.id,
+        origem: ev.referral ? "anuncio" : "whatsapp",
+        dados,
+      });
+    } else if (ef.tipo === "etiquetar") {
+      const tags = Array.from(new Set([...(contato.tags ?? []), ef.valor]));
+      await db.from("contatos").update({ tags }).eq("id", contato.id);
+    } else if (ef.tipo === "transferir") {
+      atualizacao.status = "aguardando";
+    } else if (ef.tipo === "encerrar") {
+      atualizacao.status = "encerrada";
+    }
+  }
+  await db.from("conversas").update(atualizacao).eq("id", conversa.id);
+}
+
+// deno-lint-ignore no-explicit-any
+async function conversaAberta(db: SupabaseClient, empresaId: string, contatoId: string, canalId: string): Promise<any> {
+  const buscar = () =>
+    db.from("conversas").select("*")
+      .eq("contato_id", contatoId).eq("canal_id", canalId).neq("status", "encerrada")
+      .maybeSingle();
+
+  const { data } = await buscar();
+  if (data) return data;
+
+  const { data: nova, error } = await db.from("conversas")
+    .insert({ empresa_id: empresaId, contato_id: contatoId, canal_id: canalId, status: "bot" })
+    .select("*").single();
+  if (!error) return nova;
+
+  // corrida: outra requisição criou a conversa ao mesmo tempo
+  const { data: existente } = await buscar();
+  if (existente) return existente;
+  throw error;
+}
+
+async function escolherFluxo(
+  db: SupabaseClient,
+  empresaId: string,
+  segmento: string,
+  fluxoIdAtual: string | null,
+  texto?: string,
+): Promise<{ fluxo: Fluxo; fluxoId: string | null }> {
+  if (fluxoIdAtual) {
+    const { data } = await db.from("fluxos").select("id, definicao").eq("id", fluxoIdAtual).maybeSingle();
+    if (data) return { fluxo: data.definicao as Fluxo, fluxoId: data.id };
+  }
+  const { data: fluxos } = await db.from("fluxos")
+    .select("id, gatilho, palavras, definicao, criado_em")
+    .eq("empresa_id", empresaId).eq("ativo", true).order("criado_em");
+
+  const t = ` ${normalizar(texto ?? "")} `;
+  const porPalavra = (fluxos ?? []).find((f) =>
+    f.gatilho === "palavra_chave" && (f.palavras ?? []).some((p: string) => t.includes(` ${normalizar(p)} `))
+  );
+  const escolhido = porPalavra ?? (fluxos ?? []).find((f) => f.gatilho === "padrao");
+  if (escolhido) return { fluxo: escolhido.definicao as Fluxo, fluxoId: escolhido.id };
+  return { fluxo: fluxoPadrao(segmento), fluxoId: null };
+}

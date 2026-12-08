@@ -1,0 +1,10 @@
+{
+  "tasks": {
+    "test": "deno test --allow-env supabase/functions",
+    "check": "deno check supabase/functions/*/index.ts",
+    "painel": "deno run --allow-read --allow-write --allow-run --allow-env scripts/gerar-painel.ts",
+    "servir-painel": "deno run --allow-net --allow-read jsr:@std/http/file-server painel"
+  },
+  "fmt": { "lineWidth": 120 },
+  "lint": { "rules": { "exclude": ["no-explicit-any", "no-import-prefix", "require-await"] } }
+}
