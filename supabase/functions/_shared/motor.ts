@@ -89,7 +89,7 @@ const LIMITE_PASSOS_AUTOMATICOS = 25;
 export function normalizar(s: string): string {
   return s
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, " ")
     .replace(/\s+/g, " ")
@@ -160,7 +160,7 @@ export function validar(valor: string, regra?: string): boolean {
 /** Detecta pedidos como "cód. 123", "ref 45", "imóvel #78". */
 export function detectarCodigoImovel(texto: string | undefined): string | null {
   if (!texto) return null;
-  const n = texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const n = texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const m = n.match(/\b(?:cod(?:igo)?|ref(?:erencia)?|imovel)\s*[.:#º°nº]*\s*([a-z]{0,3}-?\d{1,6})\b/);
   return m ? m[1].toUpperCase() : null;
 }

@@ -1,7 +1,7 @@
 // supabase/functions/_shared/motor.ts
 var LIMITE_PASSOS_AUTOMATICOS = 25;
 function normalizar(s) {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 }
 function interpolar(texto, vars) {
   return texto.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, chave) => vars[chave] ?? "");
@@ -69,7 +69,7 @@ function validar(valor, regra) {
 }
 function detectarCodigoImovel(texto) {
   if (!texto) return null;
-  const n = texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const n = texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const m = n.match(/\b(?:cod(?:igo)?|ref(?:erencia)?|imovel)\s*[.:#º°nº]*\s*([a-z]{0,3}-?\d{1,6})\b/);
   return m ? m[1].toUpperCase() : null;
 }
