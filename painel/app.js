@@ -604,6 +604,21 @@ function paginaImoveis() {
       : el("div", { class: "cartao vazio" }, "Nenhum imóvel cadastrado ainda.")));
 }
 
+// Reduz a foto (máx. 1600px, JPEG) e envia para o Storage. Devolve o link público.
+async function enviarFoto(arquivo) {
+  const img = await createImageBitmap(arquivo);
+  const escala = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const canvas = Object.assign(document.createElement("canvas"), {
+    width: Math.round(img.width * escala), height: Math.round(img.height * escala),
+  });
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+  const caminho = `${st.empresa.id}/${crypto.randomUUID()}.jpg`;
+  const { error } = await sb.storage.from("imoveis").upload(caminho, blob, { contentType: "image/jpeg" });
+  if (error) throw error;
+  return sb.storage.from("imoveis").getPublicUrl(caminho).data.publicUrl;
+}
+
 function formImovel(i = {}) {
   const campos = {
     codigo: el("input", { value: i.codigo ?? "", required: true, placeholder: "123" }),
@@ -615,13 +630,37 @@ function formImovel(i = {}) {
     valor: el("input", { type: "number", step: "1000", min: "0", value: i.valor ?? "" }),
     quartos: el("input", { type: "number", min: "0", value: i.quartos ?? "" }),
     area_m2: el("input", { type: "number", min: "0", step: "0.01", value: i.area_m2 ?? "" }),
-    foto_url: el("input", { type: "url", value: i.foto_url ?? "", placeholder: "https://… (link público da foto principal)" }),
+    foto_url: el("input", { type: "url", value: i.foto_url ?? "", placeholder: "ou cole o link direto da imagem (.jpg/.png)" }),
     link: el("input", { type: "url", value: i.link ?? "", placeholder: "Link com mais fotos (post, site…)" }),
     descricao: el("textarea", { rows: 3 }, i.descricao ?? ""),
     ativo: el("select", {}, el("option", { value: "true", selected: i.ativo !== false }, "Disponível"), el("option", { value: "false", selected: i.ativo === false }, "Indisponível")),
   };
   const rot = { codigo: "Código", titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", valor: "Valor (R$)", quartos: "Quartos", area_m2: "Área (m²)", foto_url: "Foto", link: "Link", descricao: "Descrição", ativo: "Situação" };
   const campo = (k) => el("div", { class: "campo" }, el("label", {}, rot[k]), campos[k]);
+  const previa = el("img", { alt: "", style: "max-width:100%;max-height:180px;border-radius:10px;display:" + (i.foto_url ? "block" : "none") });
+  if (i.foto_url) previa.src = i.foto_url;
+  campos.foto_url.addEventListener("input", () => { previa.src = campos.foto_url.value; previa.style.display = campos.foto_url.value ? "block" : "none"; });
+  const seletor = el("input", { type: "file", accept: "image/*", style: "display:none" });
+  const btnFoto = el("button", { type: "button", class: "btn sec", onclick: () => seletor.click() }, "📷 Enviar foto do celular");
+  seletor.addEventListener("change", async () => {
+    const arq = seletor.files?.[0];
+    if (!arq) return;
+    btnFoto.disabled = true;
+    btnFoto.textContent = "Enviando…";
+    try {
+      campos.foto_url.value = await enviarFoto(arq);
+      campos.foto_url.dispatchEvent(new Event("input"));
+      avisar("Foto enviada");
+    } catch (e) {
+      avisar("Não foi possível enviar a foto: " + (e.message || e), true);
+    } finally {
+      btnFoto.disabled = false;
+      btnFoto.textContent = "📷 Enviar foto do celular";
+      seletor.value = "";
+    }
+  });
+  const blocoFoto = el("div", { class: "campo" }, el("label", {}, "Foto principal"), previa,
+    el("div", { class: "linha" }, btnFoto, seletor), campos.foto_url);
   const form = el("form", {
     onsubmit: async (e) => {
       e.preventDefault();
@@ -655,7 +694,7 @@ function formImovel(i = {}) {
   el("div", { class: "grade2" }, campo("codigo"), campo("finalidade")),
   campo("titulo"),
   el("div", { class: "grade2" }, campo("tipo"), campo("valor"), campo("bairro"), campo("cidade"), campo("quartos"), campo("area_m2")),
-  campo("foto_url"), campo("link"), campo("descricao"), campo("ativo"),
+  blocoFoto, campo("link"), campo("descricao"), campo("ativo"),
   el("button", { class: "btn", type: "submit" }, "Salvar"));
   const fechar = modal(i.id ? `Editar imóvel ${i.codigo}` : "Novo imóvel", form);
 }
