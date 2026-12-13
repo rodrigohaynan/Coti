@@ -369,10 +369,10 @@ function desenharTopoChat() {
       ? el("button", { class: "btn peq", onclick: () => mudar({ status: "humano", atribuida_a: st.sessao.user.id }, "Você assumiu a conversa") }, "Assumir")
       : null,
     c.status !== "bot" && c.status !== "encerrada"
-      ? el("button", { class: "btn sec peq", onclick: () => mudar({ status: "bot", fluxo_estado: {}, atribuida_a: null }, "O robô volta a responder na próxima mensagem") }, "Devolver ao robô")
+      ? el("button", { class: "btn sec peq", onclick: () => confirm("Devolver ao robô? Na próxima mensagem do cliente ele recomeça o atendimento do início.") && mudar({ status: "bot", fluxo_estado: {}, atribuida_a: null }, "O robô volta a responder na próxima mensagem") }, "Devolver ao robô")
       : null,
     c.status !== "encerrada"
-      ? el("button", { class: "btn perigo peq", onclick: () => mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar")
+      ? el("button", { class: "btn perigo peq", onclick: () => confirm("Encerrar esta conversa?") && mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar")
       : null,
   ].filter(Boolean));
 }
