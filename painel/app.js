@@ -352,7 +352,7 @@ function desenharTopoChat() {
     desenharTopoChat();
     desenharLista();
   };
-  topo.replaceChildren(
+  topo.replaceChildren(...[
     el("button", {
       class: "voltar", "aria-label": "Voltar", onclick: () => {
         st.atual = null;
@@ -374,7 +374,7 @@ function desenharTopoChat() {
     c.status !== "encerrada"
       ? el("button", { class: "btn perigo peq", onclick: () => mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar")
       : null,
-  );
+  ].filter(Boolean));
 }
 
 let midiaCache = new Map();
