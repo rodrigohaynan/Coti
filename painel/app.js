@@ -748,7 +748,9 @@ function cartaoCanal() {
             e.currentTarget.disabled = false;
             if (error) return avisar(await erroDaFuncao(error), true);
             st.canais = [...st.canais.filter((c) => c.id !== data.canal.id), data.canal];
-            avisar("Número conectado!");
+            avisar(data.token_expira_em
+              ? `Número conectado! Token válido até ${new Date(data.token_expira_em).toLocaleDateString("pt-BR")}.`
+              : "Número conectado!");
             paginaConfig();
           },
         }, "Conectar"))

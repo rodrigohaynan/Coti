@@ -275,6 +275,28 @@ export async function dadosDoNumero(phoneNumberId: string, token: string) {
   return await graph(`${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`, token);
 }
 
+/**
+ * Troca um token de usuário de curta duração (1–2h) por um de ~60 dias.
+ * Se o token já for permanente (usuário do sistema), a Meta recusa e
+ * devolvemos o original.
+ */
+export async function tokenLongo(token: string): Promise<{ token: string; expiraEm: string | null }> {
+  const appId = Deno.env.get("WA_APP_ID");
+  const segredo = Deno.env.get("WA_APP_SECRET");
+  if (!appId || !segredo) return { token, expiraEm: null };
+  const url = `${GRAPH}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}` +
+    `&client_secret=${encodeURIComponent(segredo)}&fb_exchange_token=${encodeURIComponent(token)}`;
+  try {
+    const r = await fetch(url);
+    const j = await r.json();
+    if (!r.ok || !j.access_token) return { token, expiraEm: null };
+    const expiraEm = j.expires_in ? new Date(Date.now() + j.expires_in * 1000).toISOString() : null;
+    return { token: j.access_token, expiraEm };
+  } catch {
+    return { token, expiraEm: null };
+  }
+}
+
 export async function assinarWebhookDaWaba(wabaId: string, token: string) {
   return await graph(`${wabaId}/subscribed_apps`, token, { method: "POST" });
 }

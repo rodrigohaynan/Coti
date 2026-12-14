@@ -4,7 +4,7 @@
 // Só dono/admin da empresa. O token fica em canais_segredos.
 // =====================================================================
 import { clienteAdmin, CORS, json, papelNaEmpresa, usuarioDaRequisicao } from "../_shared/supabase.ts";
-import { assinarWebhookDaWaba, dadosDoNumero, ErroWhatsApp } from "../_shared/whatsapp.ts";
+import { assinarWebhookDaWaba, dadosDoNumero, ErroWhatsApp, tokenLongo } from "../_shared/whatsapp.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -13,7 +13,9 @@ Deno.serve(async (req) => {
   const usuario = await usuarioDaRequisicao(req);
   if (!usuario) return json({ erro: "Não autenticado" }, 401);
 
-  const { empresa_id, phone_number_id, waba_id, access_token } = await req.json().catch(() => ({}));
+  const corpo = await req.json().catch(() => ({}));
+  const { empresa_id, phone_number_id, waba_id } = corpo;
+  let access_token: string = corpo.access_token;
   if (!empresa_id || !phone_number_id || !waba_id || !access_token) {
     return json({ erro: "Informe empresa_id, phone_number_id, waba_id e access_token" }, 400);
   }
@@ -21,6 +23,10 @@ Deno.serve(async (req) => {
   const db = clienteAdmin();
   const papel = await papelNaEmpresa(db, usuario.id, empresa_id);
   if (papel !== "dono" && papel !== "admin") return json({ erro: "Só dono ou admin pode configurar canais" }, 403);
+
+  // Token temporário vira token de ~60 dias (o permanente segue igual)
+  const longo = await tokenLongo(access_token);
+  access_token = longo.token;
 
   // Confere se o token enxerga o número antes de salvar
   let info: { display_phone_number?: string; verified_name?: string; quality_rating?: string };
@@ -56,5 +62,5 @@ Deno.serve(async (req) => {
   });
   if (erroSegredo) return json({ erro: erroSegredo.message }, 500);
 
-  return json({ ok: true, canal, qualidade: info.quality_rating ?? null });
+  return json({ ok: true, canal, qualidade: info.quality_rating ?? null, token_expira_em: longo.expiraEm });
 });
