@@ -41,6 +41,10 @@
             "titulo": "Apartamento"
           },
           {
+            "id": "condominio",
+            "titulo": "Casa em condomínio"
+          },
+          {
             "id": "terreno",
             "titulo": "Terreno"
           },
@@ -54,6 +58,35 @@
           }
         ],
         "salvar_em": "tipo",
+        "proximo": "quartos_qual"
+      },
+      "quartos_qual": {
+        "tipo": "condicao",
+        "variavel": "tipo",
+        "casos": {
+          "Terreno": "regiao",
+          "Comercial": "regiao"
+        },
+        "senao": "quartos"
+      },
+      "quartos": {
+        "tipo": "botoes",
+        "texto": "Quantos quartos, no mínimo?",
+        "opcoes": [
+          {
+            "id": "q1",
+            "titulo": "1 quarto"
+          },
+          {
+            "id": "q2",
+            "titulo": "2 quartos"
+          },
+          {
+            "id": "q3",
+            "titulo": "3 ou mais"
+          }
+        ],
+        "salvar_em": "quartos",
         "proximo": "regiao"
       },
       "regiao": {
@@ -95,6 +128,256 @@
         "salvar_em": "faixa",
         "proximo": "pagamento"
       },
+      "pagamento": {
+        "tipo": "botoes",
+        "texto": "Como pretende pagar?",
+        "opcoes": [
+          {
+            "id": "financiamento",
+            "titulo": "Financiamento"
+          },
+          {
+            "id": "vista",
+            "titulo": "À vista"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Ainda não sei"
+          }
+        ],
+        "salvar_em": "pagamento",
+        "proximo": {
+          "financiamento": "fin_intro",
+          "vista": "resumo_compra",
+          "nao_sei": "fin_oferta"
+        }
+      },
+      "fin_oferta": {
+        "tipo": "botoes",
+        "texto": "Sem problema! Quer que eu já levante os dados para uma *simulação de financiamento na Caixa*? Leva uns 2 minutos e você descobre quanto fica a parcela.",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Quero simular"
+          },
+          {
+            "id": "nao",
+            "titulo": "Agora não"
+          }
+        ],
+        "proximo": {
+          "sim": "fin_intro",
+          "nao": "resumo_compra"
+        }
+      },
+      "fin_intro": {
+        "tipo": "mensagem",
+        "texto": "Ótimo! Vou fazer as perguntas que a *Caixa* pede para simular o financiamento. 🏦\nResponda do jeito que souber — valores aproximados já servem.",
+        "proximo": "fin_categoria"
+      },
+      "fin_categoria": {
+        "tipo": "botoes",
+        "texto": "O imóvel que você quer é:",
+        "opcoes": [
+          {
+            "id": "novo",
+            "titulo": "Novo / pronto"
+          },
+          {
+            "id": "usado",
+            "titulo": "Usado"
+          },
+          {
+            "id": "planta",
+            "titulo": "Na planta"
+          }
+        ],
+        "salvar_em": "fin_categoria",
+        "proximo": "fin_valor"
+      },
+      "fin_valor": {
+        "tipo": "pergunta",
+        "texto": "Qual o *valor aproximado do imóvel*? (só números, ex.: 350000)",
+        "salvar_em": "fin_valor",
+        "validar": "numero",
+        "proximo": "fin_cidade"
+      },
+      "fin_cidade": {
+        "tipo": "pergunta",
+        "texto": "Em qual *cidade e estado* fica o imóvel? (ex.: Campo Grande/MS)",
+        "salvar_em": "fin_cidade",
+        "proximo": "fin_renda"
+      },
+      "fin_renda": {
+        "tipo": "pergunta",
+        "texto": "Qual a *renda bruta mensal da família*, somando todos que vão compor a renda? (só números, ex.: 6500)",
+        "salvar_em": "fin_renda",
+        "validar": "numero",
+        "proximo": "fin_tipo_renda"
+      },
+      "fin_tipo_renda": {
+        "tipo": "lista",
+        "texto": "Como essa renda é recebida?",
+        "botao": "Escolher",
+        "opcoes": [
+          {
+            "id": "clt",
+            "titulo": "Carteira assinada (CLT)"
+          },
+          {
+            "id": "servidor",
+            "titulo": "Servidor público"
+          },
+          {
+            "id": "autonomo",
+            "titulo": "Autônomo / informal"
+          },
+          {
+            "id": "empresario",
+            "titulo": "Empresário / MEI"
+          },
+          {
+            "id": "aposentado",
+            "titulo": "Aposentado / pensionista"
+          },
+          {
+            "id": "misto",
+            "titulo": "Mais de uma fonte"
+          }
+        ],
+        "salvar_em": "fin_tipo_renda",
+        "proximo": "fin_compor"
+      },
+      "fin_compor": {
+        "tipo": "botoes",
+        "texto": "Vai *compor renda* com mais alguém (cônjuge, pais, irmãos)?",
+        "opcoes": [
+          {
+            "id": "sozinho",
+            "titulo": "Só eu"
+          },
+          {
+            "id": "mais1",
+            "titulo": "Com mais 1 pessoa"
+          },
+          {
+            "id": "mais2",
+            "titulo": "Com 2 ou mais"
+          }
+        ],
+        "salvar_em": "fin_compor",
+        "proximo": "fin_nascimento"
+      },
+      "fin_nascimento": {
+        "tipo": "pergunta",
+        "texto": "Qual a *data de nascimento* do comprador mais velho? (ex.: 15/03/1988)\nA idade define o prazo máximo do financiamento.",
+        "salvar_em": "fin_nascimento",
+        "proximo": "fin_fgts"
+      },
+      "fin_fgts": {
+        "tipo": "botoes",
+        "texto": "Você (ou quem vai comprar junto) tem *3 anos ou mais de carteira assinada*, somando todos os empregos?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Não sei"
+          }
+        ],
+        "salvar_em": "fin_fgts",
+        "proximo": {
+          "sim": "fin_fgts_saldo",
+          "nao": "fin_imovel_cidade",
+          "nao_sei": "fin_imovel_cidade"
+        }
+      },
+      "fin_fgts_saldo": {
+        "tipo": "pergunta",
+        "texto": "Quanto tem de *saldo no FGTS*, mais ou menos? (só números; se não souber, responda 0)",
+        "salvar_em": "fin_fgts_saldo",
+        "validar": "numero",
+        "proximo": "fin_imovel_cidade"
+      },
+      "fin_imovel_cidade": {
+        "tipo": "botoes",
+        "texto": "Algum dos compradores *já tem imóvel* no nome, na cidade onde vai comprar?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não"
+          }
+        ],
+        "salvar_em": "fin_imovel_cidade",
+        "proximo": "fin_beneficio"
+      },
+      "fin_beneficio": {
+        "tipo": "botoes",
+        "texto": "Algum dos compradores já teve *financiamento habitacional* ou recebeu *subsídio* (ex.: Minha Casa Minha Vida)?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Não sei"
+          }
+        ],
+        "salvar_em": "fin_beneficio",
+        "proximo": "fin_entrada"
+      },
+      "fin_entrada": {
+        "tipo": "pergunta",
+        "texto": "Quanto você tem para dar de *entrada*, sem contar o FGTS? (só números; se nada, responda 0)",
+        "salvar_em": "fin_entrada",
+        "validar": "numero",
+        "proximo": "fin_restricao"
+      },
+      "fin_restricao": {
+        "tipo": "botoes",
+        "texto": "Última: algum dos compradores tem *nome com restrição* (SPC/Serasa) no momento?",
+        "opcoes": [
+          {
+            "id": "nao",
+            "titulo": "Não"
+          },
+          {
+            "id": "sim",
+            "titulo": "Sim"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Não sei"
+          }
+        ],
+        "salvar_em": "fin_restricao",
+        "proximo": "fin_resumo"
+      },
+      "fin_resumo": {
+        "tipo": "mensagem",
+        "texto": "Prontinho! 🏦 Dados para a simulação:\n• Imóvel: {{tipo}} {{fin_categoria}} em {{regiao}} – {{fin_cidade}}\n• Valor: R$ {{fin_valor}}\n• Renda familiar: R$ {{fin_renda}} ({{fin_tipo_renda}}, {{fin_compor}})\n• Nascimento (mais velho): {{fin_nascimento}}\n• 3+ anos de FGTS: {{fin_fgts}} {{fin_fgts_saldo}}\n• Entrada: R$ {{fin_entrada}}\n• Já tem imóvel na cidade: {{fin_imovel_cidade}} · Já teve financiamento/subsídio: {{fin_beneficio}}\n\nCom isso o corretor roda a simulação na Caixa e te passa parcela, prazo e se dá para usar o FGTS. 😉",
+        "proximo": "lead"
+      },
+      "resumo_compra": {
+        "tipo": "mensagem",
+        "texto": "Perfeito! Anotei aqui:\n• {{tipo}} {{quartos}} em {{regiao}}\n• Faixa: {{faixa}}\n• Pagamento: {{pagamento}}",
+        "proximo": "lead"
+      },
       "faixa_aluguel": {
         "tipo": "lista",
         "texto": "Até quanto pretende pagar de aluguel por mês?",
@@ -118,36 +401,60 @@
           }
         ],
         "salvar_em": "faixa",
-        "proximo": "resumo_aluguel"
+        "proximo": "garantia"
       },
-      "pagamento": {
-        "tipo": "botoes",
-        "texto": "Como pretende pagar?",
+      "garantia": {
+        "tipo": "lista",
+        "texto": "Qual garantia você pretende usar no aluguel?",
+        "botao": "Escolher garantia",
         "opcoes": [
           {
-            "id": "financiamento",
-            "titulo": "Financiamento"
+            "id": "fiador",
+            "titulo": "Fiador"
           },
           {
-            "id": "vista",
-            "titulo": "À vista"
+            "id": "caucao",
+            "titulo": "Caução (depósito)"
+          },
+          {
+            "id": "seguro",
+            "titulo": "Seguro-fiança"
+          },
+          {
+            "id": "titulo",
+            "titulo": "Título de capitalização"
           },
           {
             "id": "nao_sei",
             "titulo": "Ainda não sei"
           }
         ],
-        "salvar_em": "pagamento",
-        "proximo": "resumo_compra"
+        "salvar_em": "garantia",
+        "proximo": "mudanca"
       },
-      "resumo_compra": {
-        "tipo": "mensagem",
-        "texto": "Perfeito! Anotei aqui:\n• {{tipo}} em {{regiao}}\n• Faixa: {{faixa}}\n• Pagamento: {{pagamento}}",
-        "proximo": "lead"
+      "mudanca": {
+        "tipo": "botoes",
+        "texto": "Para quando é a mudança?",
+        "opcoes": [
+          {
+            "id": "ja",
+            "titulo": "Imediata"
+          },
+          {
+            "id": "30d",
+            "titulo": "Em até 30 dias"
+          },
+          {
+            "id": "mais",
+            "titulo": "Mais de 30 dias"
+          }
+        ],
+        "salvar_em": "mudanca",
+        "proximo": "resumo_aluguel"
       },
       "resumo_aluguel": {
         "tipo": "mensagem",
-        "texto": "Perfeito! Anotei aqui:\n• {{tipo}} para alugar em {{regiao}}\n• Até {{faixa}} por mês",
+        "texto": "Perfeito! Anotei aqui:\n• {{tipo}} {{quartos}} para alugar em {{regiao}}\n• Aluguel: {{faixa}} por mês\n• Garantia: {{garantia}} · Mudança: {{mudanca}}",
         "proximo": "lead"
       },
       "cap_tipo": {
@@ -164,6 +471,10 @@
             "titulo": "Apartamento"
           },
           {
+            "id": "condominio",
+            "titulo": "Casa em condomínio"
+          },
+          {
             "id": "terreno",
             "titulo": "Terreno"
           },
@@ -177,17 +488,63 @@
           }
         ],
         "salvar_em": "tipo",
+        "proximo": "cap_finalidade"
+      },
+      "cap_finalidade": {
+        "tipo": "botoes",
+        "texto": "Você quer:",
+        "opcoes": [
+          {
+            "id": "vender",
+            "titulo": "Vender"
+          },
+          {
+            "id": "alugar",
+            "titulo": "Alugar"
+          },
+          {
+            "id": "avaliar",
+            "titulo": "Só avaliar"
+          }
+        ],
+        "salvar_em": "cap_finalidade",
         "proximo": "cap_local"
       },
       "cap_local": {
         "tipo": "pergunta",
         "texto": "Em qual bairro e cidade ele fica?",
         "salvar_em": "regiao",
+        "proximo": "cap_documentacao"
+      },
+      "cap_documentacao": {
+        "tipo": "botoes",
+        "texto": "A documentação está em dia (escritura/matrícula no seu nome)?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim, tudo certo"
+          },
+          {
+            "id": "parcial",
+            "titulo": "Tem pendência"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Não sei"
+          }
+        ],
+        "salvar_em": "cap_documentacao",
+        "proximo": "cap_valor"
+      },
+      "cap_valor": {
+        "tipo": "pergunta",
+        "texto": "Tem um valor em mente? (se ainda não, responda \"avaliar\")",
+        "salvar_em": "cap_valor",
         "proximo": "cap_msg"
       },
       "cap_msg": {
         "tipo": "mensagem",
-        "texto": "Anotado: {{tipo}} em {{regiao}}. Vamos agendar uma avaliação sem compromisso!",
+        "texto": "Anotado: {{tipo}} em {{regiao}} para {{cap_finalidade}}, valor: {{cap_valor}}. Vamos agendar uma avaliação sem compromisso!",
         "proximo": "lead"
       },
       "lead": {

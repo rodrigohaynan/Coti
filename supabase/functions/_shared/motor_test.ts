@@ -25,10 +25,11 @@ Deno.test("imobiliário: caminho completo de compra gera lead e transfere", () =
   r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "comprar" });
   assertEquals(r.saidas[0].tipo, "lista");
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "2" }); // Apartamento
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "q2" });
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "Centro, Campo Grande" });
   assertEquals((r.saidas[0] as { texto: string }).texto, "Qual a faixa de valor?");
   r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "250a500" });
-  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "financiamento" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "à vista" });
 
   assert(r.finalizado);
   const lead = r.efeitos.find((e) => e.tipo === "criar_lead");
@@ -36,20 +37,42 @@ Deno.test("imobiliário: caminho completo de compra gera lead e transfere", () =
   assertEquals(lead.dados.tipo, "Apartamento");
   assertEquals(lead.dados.regiao, "Centro, Campo Grande");
   assertEquals(lead.dados.faixa, "R$ 250 a 500 mil");
-  assertEquals(lead.dados.pagamento, "Financiamento");
+  assertEquals(lead.dados.pagamento, "À vista");
+  assertEquals(lead.dados.quartos, "2 quartos");
   assert(r.efeitos.some((e) => e.tipo === "transferir"));
-  assert(r.saidas.some((s) => s.tipo === "texto" && s.texto.includes("Apartamento em Centro")));
+  assert(r.saidas.some((s) => s.tipo === "texto" && s.texto.includes("Apartamento 2 quartos em Centro")));
 });
 
 Deno.test("imobiliário: aluguel pula a pergunta de pagamento", () => {
   let r = iniciar(FLUXO_IMOBILIARIO, vars0);
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "quero alugar" });
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "casa" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "3 ou mais" });
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "Tiradentes" });
   assert((r.saidas[0] as { texto: string }).texto.includes("aluguel"));
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "1" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "seguro-fiança" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "imediata" });
   assert(r.finalizado);
   assert(r.efeitos.some((e) => e.tipo === "criar_lead"));
+});
+
+Deno.test("imobiliário: financiamento coleta os dados da simulação Caixa", () => {
+  let r = iniciar(FLUXO_IMOBILIARIO, vars0);
+  for (const t of ["comprar", "terreno", "Centro", "1", "financiamento", "usado", "350000", "Campo Grande/MS", "6500",
+    "1", "só eu", "15/03/1988", "sim", "20000", "não", "não", "30000"]) {
+    r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
+  }
+  assertEquals(r.estado.passo, "fin_restricao");
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "não" });
+  assert(r.finalizado);
+  const lead = r.efeitos.find((e) => e.tipo === "criar_lead");
+  assert(lead && lead.tipo === "criar_lead");
+  assertEquals(lead.dados.fin_renda, "6500");
+  assertEquals(lead.dados.fin_fgts_saldo, "20000");
+  assertEquals(lead.dados.fin_nascimento, "15/03/1988");
+  const valorRuim = responder(FLUXO_IMOBILIARIO, { passo: "fin_valor", vars: {} }, { texto: "uns trezentos" });
+  assertEquals(valorRuim.estado.passo, "fin_valor");
 });
 
 Deno.test("resposta inválida repete a pergunta e depois transfere", () => {

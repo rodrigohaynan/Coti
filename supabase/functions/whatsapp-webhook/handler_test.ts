@@ -86,6 +86,7 @@ Deno.test("conversa completa: código do imóvel → qualificação → lead →
   await chega(clique("comprar", "Comprar imóvel"));
   assertEquals(enviados.at(-1).interactive.type, "list");
   await chega(texto("2"));
+  await chega(clique("q2", "2 quartos"));
   assertEquals(enviados.at(-1).text.body, "Em qual bairro ou região você procura?");
   await chega(texto("Tiradentes"));
   await chega({ type: "interactive", interactive: { type: "list_reply", list_reply: { id: "250a500", title: "R$ 250 a 500 mil" } } });
@@ -103,11 +104,11 @@ Deno.test("conversa completa: código do imóvel → qualificação → lead →
   const antes = enviados.length;
   await chega(texto("oi, alguém aí?"));
   assertEquals(enviados.length, antes);
-  assertEquals(conversa.nao_lidas, 7);
+  assertEquals(conversa.nao_lidas, 8);
 
   // Histórico: entradas e saídas gravadas
   const msgs = db.linhas("mensagens");
-  assertEquals(msgs.filter((m) => m.direcao === "entrada").length, 7);
+  assertEquals(msgs.filter((m) => m.direcao === "entrada").length, 8);
   assertEquals(msgs.filter((m) => m.direcao === "saida").length, antes);
 });
 
