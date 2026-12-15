@@ -258,10 +258,27 @@ async function graph(caminho: string, token: string, init: RequestInit = {}): Pr
   return json;
 }
 
+/**
+ * Celular do Brasil no outro formato (com/sem o 9 depois do DDD).
+ * Contas antigas chegam sem o 9 no wa_id; a lista de teste da Meta guarda com o 9.
+ */
+export function outroFormatoBR(numero: string): string | null {
+  if (/^55\d{2}[6-9]\d{7}$/.test(numero)) return numero.slice(0, 4) + "9" + numero.slice(4);
+  if (/^55\d{2}9[6-9]\d{7}$/.test(numero)) return numero.slice(0, 4) + numero.slice(5);
+  return null;
+}
+
 /** Envia e devolve o wamid gerado pela Meta. */
-export async function enviar(phoneNumberId: string, token: string, payload: unknown): Promise<string> {
-  const r = await graph(`${phoneNumberId}/messages`, token, { method: "POST", body: JSON.stringify(payload) });
-  return r?.messages?.[0]?.id;
+export async function enviar(phoneNumberId: string, token: string, payload: Record<string, unknown>): Promise<string> {
+  const mandar = async (p: Record<string, unknown>) =>
+    (await graph(`${phoneNumberId}/messages`, token, { method: "POST", body: JSON.stringify(p) }))?.messages?.[0]?.id;
+  try {
+    return await mandar(payload);
+  } catch (e) {
+    const alt = typeof payload.to === "string" ? outroFormatoBR(payload.to) : null;
+    if (!(e instanceof ErroWhatsApp) || e.codigo !== 131030 || !alt) throw e;
+    return await mandar({ ...payload, to: alt });
+  }
 }
 
 /** Marca como lida e, se pedido, mostra "digitando…" (some ao enviar ou após 25s). */

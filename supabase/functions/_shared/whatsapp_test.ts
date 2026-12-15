@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
-import { assinaturaValida, extrairEventos, payloadSaida, payloadTemplate } from "./whatsapp.ts";
+import { assinaturaValida, extrairEventos, outroFormatoBR, payloadSaida, payloadTemplate } from "./whatsapp.ts";
 import { fichaDoImovel } from "./imoveis.ts";
 
 const corpo = {
@@ -76,4 +76,11 @@ Deno.test("ficha do imóvel", () => {
   assert(f.includes("Cód. 12 · Casa"));
   assert(/R\$\s?450\.000/.test(f));
   assert(f.includes("3 quartos · 180 m²"));
+});
+
+Deno.test("outroFormatoBR: põe ou tira o 9 do celular brasileiro", () => {
+  assertEquals(outroFormatoBR("556791249793"), "5567991249793");
+  assertEquals(outroFormatoBR("5567993131112"), "556793131112");
+  assertEquals(outroFormatoBR("556733214455"), null); // fixo
+  assertEquals(outroFormatoBR("15551878777"), null);
 });
