@@ -2,6 +2,8 @@ export interface Imovel {
   codigo: string;
   titulo: string;
   finalidade: "venda" | "aluguel";
+  condicao?: "novo" | "usado" | "planta" | null;
+  uf?: string | null;
   tipo?: string | null;
   bairro?: string | null;
   cidade?: string | null;
@@ -35,4 +37,24 @@ export function fichaDoImovel(i: Imovel): string {
     i.link ? `\n🔗 Mais fotos: ${i.link}` : null,
   ];
   return linhas.filter((l) => l !== null && l !== "").join("\n");
+}
+
+const CATEGORIA: Record<string, string> = { novo: "Novo / pronto", usado: "Usado", planta: "Na planta" };
+
+/** Variáveis do roteiro preenchidas a partir do imóvel pedido por código. */
+export function varsDoImovel(i: Imovel): Record<string, string> {
+  const v: Record<string, string> = {
+    imovel_codigo: i.codigo,
+    imovel: `${i.codigo} – ${i.titulo}`,
+    interesse: i.finalidade === "aluguel" ? "Alugar imóvel" : "Comprar imóvel",
+  };
+  if (i.tipo) v.tipo = i.tipo;
+  if (i.bairro || i.cidade) v.regiao = (i.bairro ?? i.cidade)!;
+  if (i.quartos) v.quartos = `${i.quartos} quarto${i.quartos > 1 ? "s" : ""}`;
+  const valor = formatarValor(i.valor);
+  if (valor) v.faixa = valor;
+  if (i.valor !== null && i.valor !== undefined && i.valor !== "") v.fin_valor = String(Math.round(Number(i.valor)));
+  if (i.cidade) v.fin_cidade = [i.cidade, i.uf].filter(Boolean).join("/");
+  if (i.condicao && CATEGORIA[i.condicao]) v.fin_categoria = CATEGORIA[i.condicao];
+  return v;
 }

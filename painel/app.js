@@ -625,6 +625,9 @@ function formImovel(i = {}) {
     titulo: el("input", { value: i.titulo ?? "", required: true, placeholder: "Casa 3 quartos no Tiradentes" }),
     finalidade: el("select", {}, el("option", { value: "venda", selected: i.finalidade !== "aluguel" }, "Venda"), el("option", { value: "aluguel", selected: i.finalidade === "aluguel" }, "Aluguel")),
     tipo: el("input", { value: i.tipo ?? "", placeholder: "Casa, Apartamento…" }),
+    condicao: el("select", {}, el("option", { value: "" }, "—"),
+      ...[["novo", "Novo / pronto"], ["usado", "Usado"], ["planta", "Na planta"]].map(([v, r]) => el("option", { value: v, selected: i.condicao === v }, r))),
+    uf: el("input", { value: i.uf ?? "MS", maxlength: 2, placeholder: "MS", style: "text-transform:uppercase" }),
     bairro: el("input", { value: i.bairro ?? "" }),
     cidade: el("input", { value: i.cidade ?? "" }),
     valor: el("input", { type: "number", step: "1000", min: "0", value: i.valor ?? "" }),
@@ -635,7 +638,7 @@ function formImovel(i = {}) {
     descricao: el("textarea", { rows: 3 }, i.descricao ?? ""),
     ativo: el("select", {}, el("option", { value: "true", selected: i.ativo !== false }, "Disponível"), el("option", { value: "false", selected: i.ativo === false }, "Indisponível")),
   };
-  const rot = { codigo: "Código", titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", valor: "Valor (R$)", quartos: "Quartos", area_m2: "Área (m²)", foto_url: "Foto", link: "Link", descricao: "Descrição", ativo: "Situação" };
+  const rot = { codigo: "Código", titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", condicao: "Condição", uf: "UF", bairro: "Bairro", cidade: "Cidade", valor: "Valor (R$)", quartos: "Quartos", area_m2: "Área (m²)", foto_url: "Foto", link: "Link", descricao: "Descrição", ativo: "Situação" };
   const campo = (k) => el("div", { class: "campo" }, el("label", {}, rot[k]), campos[k]);
   const previa = el("img", { alt: "", style: "max-width:100%;max-height:180px;border-radius:10px;display:" + (i.foto_url ? "block" : "none") });
   if (i.foto_url) previa.src = i.foto_url;
@@ -673,6 +676,8 @@ function formImovel(i = {}) {
         tipo: campos.tipo.value.trim() || null,
         bairro: campos.bairro.value.trim() || null,
         cidade: campos.cidade.value.trim() || null,
+        condicao: campos.condicao.value || null,
+        uf: campos.uf.value.trim().toUpperCase() || null,
         valor: num(campos.valor.value),
         quartos: num(campos.quartos.value),
         area_m2: num(campos.area_m2.value),
@@ -693,7 +698,7 @@ function formImovel(i = {}) {
   },
   el("div", { class: "grade2" }, campo("codigo"), campo("finalidade")),
   campo("titulo"),
-  el("div", { class: "grade2" }, campo("tipo"), campo("valor"), campo("bairro"), campo("cidade"), campo("quartos"), campo("area_m2")),
+  el("div", { class: "grade2" }, campo("tipo"), campo("condicao"), campo("valor"), campo("quartos"), campo("bairro"), campo("area_m2"), campo("cidade"), campo("uf")),
   blocoFoto, campo("link"), campo("descricao"), campo("ativo"),
   el("button", { class: "btn", type: "submit" }, "Salvar"));
   const fechar = modal(i.id ? `Editar imóvel ${i.codigo}` : "Novo imóvel", form);

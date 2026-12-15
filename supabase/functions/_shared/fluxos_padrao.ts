@@ -3,9 +3,25 @@
 import type { Fluxo } from "./motor.ts";
 
 export const FLUXO_IMOBILIARIO: Fluxo = {
-  "inicio": "boas_vindas",
+  "inicio": "origem",
   "max_tentativas": 2,
   "passos": {
+    "origem": {
+      "tipo": "condicao",
+      "variavel": "imovel_codigo",
+      "casos": {
+        "": "boas_vindas",
+      },
+      "senao": "imovel_finalidade",
+    },
+    "imovel_finalidade": {
+      "tipo": "condicao",
+      "variavel": "interesse",
+      "casos": {
+        "Alugar imóvel": "garantia",
+      },
+      "senao": "pagamento",
+    },
     "boas_vindas": {
       "tipo": "botoes",
       "texto":
@@ -179,7 +195,31 @@ export const FLUXO_IMOBILIARIO: Fluxo = {
       "tipo": "mensagem",
       "texto":
         "Ótimo! Vou fazer as perguntas que a *Caixa* pede para simular o financiamento. 🏦\nResponda do jeito que souber — valores aproximados já servem.",
-      "proximo": "fin_categoria",
+      "proximo": "fin_categoria_qual",
+    },
+    "fin_categoria_qual": {
+      "tipo": "condicao",
+      "variavel": "fin_categoria",
+      "casos": {
+        "": "fin_categoria",
+      },
+      "senao": "fin_valor_qual",
+    },
+    "fin_valor_qual": {
+      "tipo": "condicao",
+      "variavel": "fin_valor",
+      "casos": {
+        "": "fin_valor",
+      },
+      "senao": "fin_cidade_qual",
+    },
+    "fin_cidade_qual": {
+      "tipo": "condicao",
+      "variavel": "fin_cidade",
+      "casos": {
+        "": "fin_cidade",
+      },
+      "senao": "fin_renda",
     },
     "fin_categoria": {
       "tipo": "botoes",
@@ -199,14 +239,14 @@ export const FLUXO_IMOBILIARIO: Fluxo = {
         },
       ],
       "salvar_em": "fin_categoria",
-      "proximo": "fin_valor",
+      "proximo": "fin_valor_qual",
     },
     "fin_valor": {
       "tipo": "pergunta",
       "texto": "Qual o *valor aproximado do imóvel*? (só números, ex.: 350000)",
       "salvar_em": "fin_valor",
       "validar": "numero",
-      "proximo": "fin_cidade",
+      "proximo": "fin_cidade_qual",
     },
     "fin_cidade": {
       "tipo": "pergunta",

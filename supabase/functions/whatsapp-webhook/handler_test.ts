@@ -28,7 +28,7 @@ db.linhas("canais_whatsapp").push({ id: "canal", empresa_id: "emp", phone_number
 db.linhas("canais_segredos").push({ canal_id: "canal", access_token: "tok" });
 db.linhas("imoveis").push({
   id: "im12", empresa_id: "emp", codigo: "12", titulo: "Casa no Tiradentes", finalidade: "venda",
-  valor: 450000, quartos: 3, foto_url: "https://fotos.exemplo/12.jpg", ativo: true,
+  tipo: "Casa", bairro: "Tiradentes", cidade: "Campo Grande", valor: 450000, quartos: 3, foto_url: "https://fotos.exemplo/12.jpg", ativo: true,
 });
 
 async function assinar(bruto: string) {
@@ -77,25 +77,20 @@ Deno.test("conversa completa: código do imóvel → qualificação → lead →
   assertEquals(enviados[0].type, "image");
   assert(enviados[0].image.caption.includes("Casa no Tiradentes"));
   assertEquals(enviados[1].interactive.type, "button");
-  assert(enviados[1].interactive.body.text.startsWith("Olá, Ana!"));
 
   // A Meta reenviou o mesmo evento: nada muda
   await chega(texto("Olá! Tenho interesse no imóvel cód. 12"), primeira);
   assertEquals(enviados.length, 2);
 
-  await chega(clique("comprar", "Comprar imóvel"));
-  assertEquals(enviados.at(-1).interactive.type, "list");
-  await chega(texto("2"));
-  await chega(clique("q2", "2 quartos"));
-  assertEquals(enviados.at(-1).text.body, "Em qual bairro ou região você procura?");
-  await chega(texto("Tiradentes"));
-  await chega({ type: "interactive", interactive: { type: "list_reply", list_reply: { id: "250a500", title: "R$ 250 a 500 mil" } } });
+  // veio do cód.: o robô já pergunta o pagamento
+  assertEquals(enviados[1].interactive.body.text, "Como pretende pagar?");
   await chega(texto("à vista"));
 
   const conversa = db.linhas("conversas")[0];
   assertEquals(conversa.status, "aguardando");
   const [lead] = db.linhas("leads");
-  assertEquals(lead.dados.tipo, "Apartamento");
+  assertEquals(lead.dados.tipo, "Casa");
+  assert(/R\$\s450\.000/.test(lead.dados.faixa));
   assertEquals(lead.dados.pagamento, "À vista");
   assertEquals(lead.dados.imovel, "12 – Casa no Tiradentes");
   assertEquals(db.linhas("contatos")[0].nome, "Ana Souza");
@@ -104,11 +99,11 @@ Deno.test("conversa completa: código do imóvel → qualificação → lead →
   const antes = enviados.length;
   await chega(texto("oi, alguém aí?"));
   assertEquals(enviados.length, antes);
-  assertEquals(conversa.nao_lidas, 8);
+  assertEquals(conversa.nao_lidas, 3);
 
   // Histórico: entradas e saídas gravadas
   const msgs = db.linhas("mensagens");
-  assertEquals(msgs.filter((m) => m.direcao === "entrada").length, 8);
+  assertEquals(msgs.filter((m) => m.direcao === "entrada").length, 3);
   assertEquals(msgs.filter((m) => m.direcao === "saida").length, antes);
 });
 

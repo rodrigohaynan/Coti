@@ -8,6 +8,7 @@ import {
   validarFluxo,
 } from "./motor.ts";
 import { FLUXO_GERAL, FLUXO_IMOBILIARIO, FLUXO_JURIDICO } from "./fluxos_padrao.ts";
+import { varsDoImovel } from "./imoveis.ts";
 
 const vars0 = { nome_virgula: ", Ana", empresa: "Rodrigo Amaral Imóveis" };
 
@@ -73,6 +74,31 @@ Deno.test("imobiliário: financiamento coleta os dados da simulação Caixa", ()
   assertEquals(lead.dados.fin_nascimento, "15/03/1988");
   const valorRuim = responder(FLUXO_IMOBILIARIO, { passo: "fin_valor", vars: {} }, { texto: "uns trezentos" });
   assertEquals(valorRuim.estado.passo, "fin_valor");
+});
+
+Deno.test("imobiliário: vindo de um cód., pula o que já se sabe do imóvel", () => {
+  const vars = {
+    ...vars0,
+    ...varsDoImovel({
+      codigo: "111", titulo: "Casa Santa Emília", finalidade: "venda", tipo: "Casa", condicao: "usado",
+      bairro: "Santa Emília", cidade: "Campo Grande", uf: "MS", valor: 270000, quartos: 2,
+    }),
+  };
+  let r = iniciar(FLUXO_IMOBILIARIO, vars);
+  assertEquals(r.estado.passo, "pagamento");
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "financiamento" });
+  assertEquals(r.estado.passo, "fin_renda"); // categoria, valor e cidade já vieram do imóvel
+  for (const t of ["6500", "1", "só eu", "15/03/1988", "não", "não", "não", "0", "não"]) {
+    r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
+  }
+  assert(r.finalizado);
+  const resumo = r.saidas.find((s) => s.tipo === "texto" && s.texto.startsWith("Prontinho"));
+  assert(resumo && resumo.tipo === "texto" && resumo.texto.includes("Usado em Santa Emília – Campo Grande/MS"));
+  assert(resumo.texto.includes("R$ 270000"));
+
+  // imóvel de aluguel vai direto para garantia
+  const r2 = iniciar(FLUXO_IMOBILIARIO, { ...vars0, ...varsDoImovel({ codigo: "5", titulo: "Apto", finalidade: "aluguel" }) });
+  assertEquals(r2.estado.passo, "garantia");
 });
 
 Deno.test("resposta inválida repete a pergunta e depois transfere", () => {

@@ -19,7 +19,7 @@ import {
 } from "../_shared/whatsapp.ts";
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
 import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
-import { fichaDoImovel } from "../_shared/imoveis.ts";
+import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
 
 export async function tratarRequisicao(req: Request, db: SupabaseClient): Promise<Response> {
   const VERIFY_TOKEN = Deno.env.get("WA_VERIFY_TOKEN") ?? "";
@@ -181,7 +181,8 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
         ? payloadImagem(ev.wa_id, imovel.foto_url, ficha)
         : payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha });
       await enviarSaida(payload, ficha, imovel.foto_url ? "image" : "texto");
-      vars.imovel = `${imovel.codigo} – ${imovel.titulo}`;
+      // Dados do imóvel entram no roteiro: o robô pula o que já sabe
+      Object.assign(vars, varsDoImovel(imovel));
       if (estadoAtual.iniciado) {
         // já estava no meio do fluxo: só guarda o imóvel e espera a resposta
         await db.from("conversas").update({ fluxo_estado: { ...estadoAtual, vars } }).eq("id", conversa.id);
