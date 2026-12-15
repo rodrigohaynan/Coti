@@ -19,7 +19,7 @@ export type Passo =
     tipo: "pergunta";
     texto: string;
     salvar_em: string;
-    validar?: "texto" | "numero" | "email" | "telefone";
+    validar?: "texto" | "numero" | "email" | "telefone" | "cpf";
     proximo?: string;
   })
   | (PassoBase & {
@@ -152,9 +152,24 @@ export function validar(valor: string, regra?: string): boolean {
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
     case "telefone":
       return v.replace(/\D/g, "").length >= 10;
+    case "cpf":
+      return cpfValido(v);
     default:
       return true;
   }
+}
+
+/** CPF com 11 dígitos e dígitos verificadores corretos. */
+export function cpfValido(valor: string): boolean {
+  const d = valor.replace(/\D/g, "");
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const dv = (n: number) => {
+    let soma = 0;
+    for (let i = 0; i < n; i++) soma += Number(d[i]) * (n + 1 - i);
+    const r = (soma * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+  return dv(9) === Number(d[9]) && dv(10) === Number(d[10]);
 }
 
 /** Detecta pedidos como "cód. 123", "ref 45", "imóvel #78". */

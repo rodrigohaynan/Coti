@@ -390,7 +390,7 @@
       },
       "fin_restricao": {
         "tipo": "botoes",
-        "texto": "Última: algum dos compradores tem *nome com restrição* (SPC/Serasa) no momento?",
+        "texto": "Algum dos compradores tem *nome com restrição* (SPC/Serasa) no momento?",
         "opcoes": [
           {
             "id": "nao",
@@ -406,11 +406,70 @@
           }
         ],
         "salvar_em": "fin_restricao",
+        "proximo": "fin_conta_caixa"
+      },
+      "fin_conta_caixa": {
+        "tipo": "botoes",
+        "texto": "Você tem ou gostaria de ter *conta na Caixa*? (ter conta pode ajudar a reduzir a taxa de juros)",
+        "opcoes": [
+          {
+            "id": "tem",
+            "titulo": "Já tenho conta"
+          },
+          {
+            "id": "quer",
+            "titulo": "Quero abrir"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não tenho interesse"
+          }
+        ],
+        "salvar_em": "fin_conta_caixa",
+        "proximo": "fin_nome"
+      },
+      "fin_nome": {
+        "tipo": "pergunta",
+        "texto": "Agora seus dados para a simulação. Qual o seu *nome completo*?",
+        "salvar_em": "fin_nome",
+        "proximo": "fin_cpf"
+      },
+      "fin_cpf": {
+        "tipo": "pergunta",
+        "texto": "Qual o seu *CPF*? (só números)\n🔒 Usado apenas para a simulação do seu financiamento.",
+        "salvar_em": "fin_cpf",
+        "validar": "cpf",
+        "proximo": "fin_tel_qual"
+      },
+      "fin_tel_qual": {
+        "tipo": "botoes",
+        "texto": "Qual *telefone de contato* podemos usar?",
+        "opcoes": [
+          {
+            "id": "este",
+            "titulo": "Este WhatsApp"
+          },
+          {
+            "id": "outro",
+            "titulo": "Outro número"
+          }
+        ],
+        "salvar_em": "fin_tel_opcao",
+        "proximo": {
+          "este": "fin_resumo",
+          "outro": "fin_telefone"
+        }
+      },
+      "fin_telefone": {
+        "tipo": "pergunta",
+        "texto": "Qual o número, com DDD? (ex.: 67 99999-9999)",
+        "salvar_em": "fin_telefone",
+        "validar": "telefone",
         "proximo": "fin_resumo"
       },
       "fin_resumo": {
         "tipo": "mensagem",
-        "texto": "Prontinho! 🏦 Dados para a simulação:\n• Imóvel: {{tipo}} {{fin_categoria}} em {{regiao}} – {{fin_cidade}}\n• Valor: R$ {{fin_valor}}\n• Renda familiar: R$ {{fin_renda}} ({{fin_tipo_renda}}, {{fin_compor}})\n• Nascimento (mais velho): {{fin_nascimento}}\n• 3+ anos de FGTS: {{fin_fgts}} {{fin_fgts_saldo}}\n• Entrada: R$ {{fin_entrada}}\n• Já tem imóvel na cidade: {{fin_imovel_cidade}} · Já teve financiamento/subsídio: {{fin_beneficio}}\n\nCom isso o corretor roda a simulação na Caixa e te passa parcela, prazo e se dá para usar o FGTS. 😉",
+        "texto": "Prontinho! 🏦 Dados para a simulação:\n• Nome: {{fin_nome}}\n• Imóvel: {{tipo}} {{fin_categoria}} em {{regiao}} – {{fin_cidade}}\n• Valor: R$ {{fin_valor}}\n• Renda familiar: R$ {{fin_renda}} ({{fin_tipo_renda}}, {{fin_compor}})\n• Nascimento (mais velho): {{fin_nascimento}}\n• 3+ anos de FGTS: {{fin_fgts}} {{fin_fgts_saldo}}\n• Entrada: R$ {{fin_entrada}}\n• Já tem imóvel na cidade: {{fin_imovel_cidade}} · Já teve financiamento/subsídio: {{fin_beneficio}}\n• Conta na Caixa: {{fin_conta_caixa}}\n• Contato: {{fin_tel_opcao}} {{fin_telefone}}\n\nCom isso o corretor roda a simulação na Caixa e te passa parcela, prazo e se dá para usar o FGTS. 😉",
         "proximo": "lead"
       },
       "resumo_compra": {

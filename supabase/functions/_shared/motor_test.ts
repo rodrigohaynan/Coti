@@ -61,17 +61,24 @@ Deno.test("imobiliário: aluguel pula a pergunta de pagamento", () => {
 Deno.test("imobiliário: financiamento coleta os dados da simulação Caixa", () => {
   let r = iniciar(FLUXO_IMOBILIARIO, vars0);
   for (const t of ["comprar", "terreno", "Centro", "1", "financiamento", "usado", "350000", "Campo Grande/MS", "6500",
-    "1", "só eu", "15/03/1988", "sim", "20000", "não", "não", "30000"]) {
+    "1", "só eu", "15/03/1988", "sim", "20000", "não", "não", "30000", "não", "quero abrir", "Ana Souza Lima"]) {
     r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
   }
-  assertEquals(r.estado.passo, "fin_restricao");
-  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "não" });
+  assertEquals(r.estado.passo, "fin_cpf");
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "123.456.789-00" }); // CPF inválido
+  assertEquals(r.estado.passo, "fin_cpf");
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "529.982.247-25" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "outro número" });
+  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "67 99999-0000" });
   assert(r.finalizado);
   const lead = r.efeitos.find((e) => e.tipo === "criar_lead");
   assert(lead && lead.tipo === "criar_lead");
   assertEquals(lead.dados.fin_renda, "6500");
   assertEquals(lead.dados.fin_fgts_saldo, "20000");
   assertEquals(lead.dados.fin_nascimento, "15/03/1988");
+  assertEquals(lead.dados.fin_cpf, "529.982.247-25");
+  assertEquals(lead.dados.fin_conta_caixa, "Quero abrir");
+  assertEquals(lead.dados.fin_telefone, "67 99999-0000");
   const valorRuim = responder(FLUXO_IMOBILIARIO, { passo: "fin_valor", vars: {} }, { texto: "uns trezentos" });
   assertEquals(valorRuim.estado.passo, "fin_valor");
 });
@@ -88,7 +95,7 @@ Deno.test("imobiliário: vindo de um cód., pula o que já se sabe do imóvel", 
   assertEquals(r.estado.passo, "pagamento");
   r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "financiamento" });
   assertEquals(r.estado.passo, "fin_renda"); // categoria, valor e cidade já vieram do imóvel
-  for (const t of ["6500", "1", "só eu", "15/03/1988", "não", "não", "não", "0", "não"]) {
+  for (const t of ["6500", "1", "só eu", "15/03/1988", "não", "não", "não", "0", "não", "1", "Ana Souza", "52998224725", "este whatsapp"]) {
     r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
   }
   assert(r.finalizado);
