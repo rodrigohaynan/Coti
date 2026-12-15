@@ -264,11 +264,23 @@ export async function enviar(phoneNumberId: string, token: string, payload: unkn
   return r?.messages?.[0]?.id;
 }
 
-export async function marcarComoLida(phoneNumberId: string, token: string, waMessageId: string) {
+/** Marca como lida e, se pedido, mostra "digitando…" (some ao enviar ou após 25s). */
+export async function marcarComoLida(phoneNumberId: string, token: string, waMessageId: string, digitando = false) {
   await graph(`${phoneNumberId}/messages`, token, {
     method: "POST",
-    body: JSON.stringify({ messaging_product: "whatsapp", status: "read", message_id: waMessageId }),
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: waMessageId,
+      ...(digitando ? { typing_indicator: { type: "text" } } : {}),
+    }),
   });
+}
+
+/** Tempo de "digitação" proporcional ao tamanho do texto (0,8s a 3,5s). */
+export function tempoDigitando(texto: string): number {
+  const fator = Number(Deno.env.get("WA_ATRASO_DIGITANDO") ?? "1");
+  return Math.round(Math.min(800 + texto.length * 15, 3500) * fator);
 }
 
 export async function dadosDoNumero(phoneNumberId: string, token: string) {

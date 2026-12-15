@@ -14,6 +14,7 @@ import {
   payloadImagem,
   payloadSaida,
   resumoMensagem,
+  tempoDigitando,
   textoDaSaida,
 } from "../_shared/whatsapp.ts";
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
@@ -46,19 +47,28 @@ export async function tratarRequisicao(req: Request, db: SupabaseClient): Promis
     return new Response("JSON inválido", { status: 400 });
   }
 
-  for (const ev of extrairEventos(corpo)) {
-    try {
-      if (ev.tipo === "status") {
-        await db.rpc("atualizar_status_mensagem", { p_wamid: ev.wa_message_id, p_status: ev.status, p_erro: ev.erro ?? null });
-      } else {
-        await processarMensagem(db, ev);
+  const trabalho = (async () => {
+    for (const ev of extrairEventos(corpo)) {
+      try {
+        if (ev.tipo === "status") {
+          await db.rpc("atualizar_status_mensagem", { p_wamid: ev.wa_message_id, p_status: ev.status, p_erro: ev.erro ?? null });
+        } else {
+          await processarMensagem(db, ev);
+        }
+      } catch (e) {
+        console.error("Falha ao processar evento", e);
+        await db.from("webhook_eventos").insert({ corpo: corpo as object, erro: String((e as Error)?.stack ?? e) });
       }
-    } catch (e) {
-      console.error("Falha ao processar evento", e);
-      await db.from("webhook_eventos").insert({ corpo: corpo as object, erro: String((e as Error)?.stack ?? e) });
     }
-  }
-  // A Meta reenvia se não receber 200; erros ficam em webhook_eventos.
+  })();
+
+  // No Supabase, responde 200 na hora e termina o trabalho em segundo plano
+  // (o "digitando…" faz o robô levar alguns segundos). A Meta reenvia se
+  // não receber 200 rápido; erros ficam em webhook_eventos.
+  // deno-lint-ignore no-explicit-any
+  const runtime = (globalThis as any).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(trabalho);
+  else await trabalho;
   return new Response("ok", { status: 200 });
 }
 
@@ -121,9 +131,13 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
   // 5) Robô
   if (conversa.status !== "bot") return;
 
+  let enviadas = 0;
   const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string) => {
     let wamid: string | null = null;
     let erro: string | null = null;
+    // "digitando…" antes de cada mensagem, para parecer uma conversa
+    await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
+    await new Promise((ok) => setTimeout(ok, tempoDigitando(texto)));
     try {
       wamid = await enviar(ev.phone_number_id, token, payload);
     } catch (e) {
@@ -141,12 +155,11 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
       status: erro ? "falhou" : "enviada",
       erro,
     });
+    if (!erro) enviadas++;
     await db.from("conversas")
       .update({ ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: new Date().toISOString() })
       .eq("id", conversa.id);
   };
-
-  marcarComoLida(ev.phone_number_id, token, ev.wa_message_id).catch(() => {});
 
   const estadoAtual = (conversa.fluxo_estado ?? {}) as Estado & { iniciado?: boolean };
   const primeiroNome = (contato.nome ?? "").split(" ")[0];
@@ -186,6 +199,10 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
   for (const s of resultado.saidas) {
     await enviarSaida(payloadSaida(ev.wa_id, s), textoDaSaida(s), s.tipo === "texto" ? "texto" : "interactive");
   }
+
+  // Nada chegou ao cliente (ex.: token inválido): não avança o roteiro,
+  // para a próxima mensagem dele recomeçar do mesmo ponto.
+  if (resultado.saidas.length && enviadas === 0) return;
 
   const atualizacao: Record<string, unknown> = {
     fluxo_id: fluxoId,

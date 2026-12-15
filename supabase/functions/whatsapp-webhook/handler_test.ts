@@ -6,6 +6,7 @@ import { BancoFalso } from "../_shared/teste/banco_falso.ts";
 Deno.env.set("WA_APP_SECRET", "segredo");
 Deno.env.set("WA_VERIFY_TOKEN", "verifica");
 Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
+Deno.env.set("WA_ATRASO_DIGITANDO", "0");
 const { tratarRequisicao } = await import("./handler.ts");
 
 // ---- Graph API simulada ----
