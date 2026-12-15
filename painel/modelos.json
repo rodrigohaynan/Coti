@@ -188,7 +188,91 @@
       },
       "fin_intro": {
         "tipo": "mensagem",
-        "texto": "Ótimo! Vou fazer as perguntas que a *Caixa* pede para simular o financiamento. 🏦\nResponda do jeito que souber — valores aproximados já servem.",
+        "texto": "Ótimo! Vou seguir a mesma ordem do *simulador da Caixa*. 🏦\nResponda do jeito que souber — valores aproximados já servem.",
+        "proximo": "fin_nome"
+      },
+      "fin_nome": {
+        "tipo": "pergunta",
+        "texto": "Primeiro, qual o seu *nome completo*?",
+        "salvar_em": "fin_nome",
+        "proximo": "fin_cpf"
+      },
+      "fin_cpf": {
+        "tipo": "pergunta",
+        "texto": "Qual o seu *CPF*? (só números)\n🔒 Usado apenas para a simulação do seu financiamento.",
+        "salvar_em": "fin_cpf",
+        "validar": "cpf",
+        "proximo": "fin_nascimento"
+      },
+      "fin_nascimento": {
+        "tipo": "pergunta",
+        "texto": "Qual a sua *data de nascimento*? (ex.: 15/03/1988)",
+        "salvar_em": "fin_nascimento",
+        "proximo": "fin_tel_qual"
+      },
+      "fin_tel_qual": {
+        "tipo": "botoes",
+        "texto": "Qual *telefone celular* podemos usar?",
+        "opcoes": [
+          {
+            "id": "este",
+            "titulo": "Este WhatsApp"
+          },
+          {
+            "id": "outro",
+            "titulo": "Outro número"
+          }
+        ],
+        "salvar_em": "fin_tel_opcao",
+        "proximo": {
+          "este": "fin_renda",
+          "outro": "fin_telefone"
+        }
+      },
+      "fin_telefone": {
+        "tipo": "pergunta",
+        "texto": "Qual o número, com DDD? (ex.: 67 99999-9999)",
+        "salvar_em": "fin_telefone",
+        "validar": "telefone",
+        "proximo": "fin_renda"
+      },
+      "fin_renda": {
+        "tipo": "pergunta",
+        "texto": "Qual a sua *renda bruta mensal*? (só números, ex.: 6500)\nSe for comprar com mais alguém, some a renda de todos.",
+        "salvar_em": "fin_renda",
+        "validar": "numero",
+        "proximo": "fin_fgts"
+      },
+      "fin_fgts": {
+        "tipo": "botoes",
+        "texto": "Você tem, somando todos os empregos, pelo menos *3 anos de trabalho com depósito de FGTS*?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim, 3 anos ou mais"
+          },
+          {
+            "id": "nao",
+            "titulo": "Menos de 3 anos"
+          }
+        ],
+        "salvar_em": "fin_fgts",
+        "proximo": "fin_compor"
+      },
+      "fin_compor": {
+        "tipo": "botoes",
+        "texto": "Possui *mais de um comprador e/ou dependente* na proposta?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim, tenho"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não, só eu"
+          }
+        ],
+        "salvar_em": "fin_compor",
         "proximo": "fin_categoria_qual"
       },
       "fin_categoria_qual": {
@@ -199,6 +283,31 @@
         },
         "senao": "fin_valor_qual"
       },
+      "fin_categoria": {
+        "tipo": "lista",
+        "texto": "Agora sobre o imóvel. O que você deseja?\n• *Novo*: na planta ou recém-construído\n• *Usado*: já teve outro dono",
+        "botao": "Escolher",
+        "opcoes": [
+          {
+            "id": "novo",
+            "titulo": "Comprar novo"
+          },
+          {
+            "id": "usado",
+            "titulo": "Comprar usado"
+          },
+          {
+            "id": "terreno",
+            "titulo": "Comprar terreno"
+          },
+          {
+            "id": "construir",
+            "titulo": "Construir"
+          }
+        ],
+        "salvar_em": "fin_categoria",
+        "proximo": "fin_valor_qual"
+      },
       "fin_valor_qual": {
         "tipo": "condicao",
         "variavel": "fin_valor",
@@ -207,57 +316,66 @@
         },
         "senao": "fin_cidade_qual"
       },
+      "fin_valor": {
+        "tipo": "pergunta",
+        "texto": "Qual o *valor do imóvel*? (só números, ex.: 350000)",
+        "salvar_em": "fin_valor",
+        "validar": "numero",
+        "proximo": "fin_cidade_qual"
+      },
       "fin_cidade_qual": {
         "tipo": "condicao",
         "variavel": "fin_cidade",
         "casos": {
           "": "fin_cidade"
         },
-        "senao": "fin_renda"
-      },
-      "fin_categoria": {
-        "tipo": "botoes",
-        "texto": "O imóvel que você quer é:",
-        "opcoes": [
-          {
-            "id": "novo",
-            "titulo": "Novo / pronto"
-          },
-          {
-            "id": "usado",
-            "titulo": "Usado"
-          },
-          {
-            "id": "planta",
-            "titulo": "Na planta"
-          }
-        ],
-        "salvar_em": "fin_categoria",
-        "proximo": "fin_valor_qual"
-      },
-      "fin_valor": {
-        "tipo": "pergunta",
-        "texto": "Qual o *valor aproximado do imóvel*? (só números, ex.: 350000)",
-        "salvar_em": "fin_valor",
-        "validar": "numero",
-        "proximo": "fin_cidade_qual"
+        "senao": "fin_beneficio"
       },
       "fin_cidade": {
         "tipo": "pergunta",
         "texto": "Em qual *cidade e estado* fica o imóvel? (ex.: Campo Grande/MS)",
         "salvar_em": "fin_cidade",
-        "proximo": "fin_renda"
+        "proximo": "fin_beneficio"
       },
-      "fin_renda": {
-        "tipo": "pergunta",
-        "texto": "Qual a *renda bruta mensal da família*, somando todos que vão compor a renda? (só números, ex.: 6500)",
-        "salvar_em": "fin_renda",
-        "validar": "numero",
+      "fin_beneficio": {
+        "tipo": "botoes",
+        "texto": "Você já recebeu algum *subsídio do governo* (FGTS/União) a partir de maio de 2005? (ex.: desconto do Minha Casa Minha Vida)",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não"
+          },
+          {
+            "id": "nao_sei",
+            "titulo": "Não sei"
+          }
+        ],
+        "salvar_em": "fin_beneficio",
+        "proximo": "fin_imovel_cidade"
+      },
+      "fin_imovel_cidade": {
+        "tipo": "botoes",
+        "texto": "Você possui *outro imóvel na mesma cidade*?",
+        "opcoes": [
+          {
+            "id": "sim",
+            "titulo": "Sim, tenho"
+          },
+          {
+            "id": "nao",
+            "titulo": "Não tenho"
+          }
+        ],
+        "salvar_em": "fin_imovel_cidade",
         "proximo": "fin_tipo_renda"
       },
       "fin_tipo_renda": {
         "tipo": "lista",
-        "texto": "Como essa renda é recebida?",
+        "texto": "Só mais algumas para o corretor. Como a renda é recebida?",
         "botao": "Escolher",
         "opcoes": [
           {
@@ -286,99 +404,21 @@
           }
         ],
         "salvar_em": "fin_tipo_renda",
-        "proximo": "fin_compor"
+        "proximo": "fin_fgts_saldo_qual"
       },
-      "fin_compor": {
-        "tipo": "botoes",
-        "texto": "Vai *compor renda* com mais alguém (cônjuge, pais, irmãos)?",
-        "opcoes": [
-          {
-            "id": "sozinho",
-            "titulo": "Só eu"
-          },
-          {
-            "id": "mais1",
-            "titulo": "Com mais 1 pessoa"
-          },
-          {
-            "id": "mais2",
-            "titulo": "Com 2 ou mais"
-          }
-        ],
-        "salvar_em": "fin_compor",
-        "proximo": "fin_nascimento"
-      },
-      "fin_nascimento": {
-        "tipo": "pergunta",
-        "texto": "Qual a *data de nascimento* do comprador mais velho? (ex.: 15/03/1988)\nA idade define o prazo máximo do financiamento.",
-        "salvar_em": "fin_nascimento",
-        "proximo": "fin_fgts"
-      },
-      "fin_fgts": {
-        "tipo": "botoes",
-        "texto": "Você (ou quem vai comprar junto) tem *3 anos ou mais de carteira assinada*, somando todos os empregos?",
-        "opcoes": [
-          {
-            "id": "sim",
-            "titulo": "Sim"
-          },
-          {
-            "id": "nao",
-            "titulo": "Não"
-          },
-          {
-            "id": "nao_sei",
-            "titulo": "Não sei"
-          }
-        ],
-        "salvar_em": "fin_fgts",
-        "proximo": {
-          "sim": "fin_fgts_saldo",
-          "nao": "fin_imovel_cidade",
-          "nao_sei": "fin_imovel_cidade"
-        }
+      "fin_fgts_saldo_qual": {
+        "tipo": "condicao",
+        "variavel": "fin_fgts",
+        "casos": {
+          "Sim, 3 anos ou mais": "fin_fgts_saldo"
+        },
+        "senao": "fin_entrada"
       },
       "fin_fgts_saldo": {
         "tipo": "pergunta",
         "texto": "Quanto tem de *saldo no FGTS*, mais ou menos? (só números; se não souber, responda 0)",
         "salvar_em": "fin_fgts_saldo",
         "validar": "numero",
-        "proximo": "fin_imovel_cidade"
-      },
-      "fin_imovel_cidade": {
-        "tipo": "botoes",
-        "texto": "Algum dos compradores *já tem imóvel* no nome, na cidade onde vai comprar?",
-        "opcoes": [
-          {
-            "id": "sim",
-            "titulo": "Sim"
-          },
-          {
-            "id": "nao",
-            "titulo": "Não"
-          }
-        ],
-        "salvar_em": "fin_imovel_cidade",
-        "proximo": "fin_beneficio"
-      },
-      "fin_beneficio": {
-        "tipo": "botoes",
-        "texto": "Algum dos compradores já teve *financiamento habitacional* ou recebeu *subsídio* (ex.: Minha Casa Minha Vida)?",
-        "opcoes": [
-          {
-            "id": "sim",
-            "titulo": "Sim"
-          },
-          {
-            "id": "nao",
-            "titulo": "Não"
-          },
-          {
-            "id": "nao_sei",
-            "titulo": "Não sei"
-          }
-        ],
-        "salvar_em": "fin_beneficio",
         "proximo": "fin_entrada"
       },
       "fin_entrada": {
@@ -426,50 +466,11 @@
           }
         ],
         "salvar_em": "fin_conta_caixa",
-        "proximo": "fin_nome"
-      },
-      "fin_nome": {
-        "tipo": "pergunta",
-        "texto": "Agora seus dados para a simulação. Qual o seu *nome completo*?",
-        "salvar_em": "fin_nome",
-        "proximo": "fin_cpf"
-      },
-      "fin_cpf": {
-        "tipo": "pergunta",
-        "texto": "Qual o seu *CPF*? (só números)\n🔒 Usado apenas para a simulação do seu financiamento.",
-        "salvar_em": "fin_cpf",
-        "validar": "cpf",
-        "proximo": "fin_tel_qual"
-      },
-      "fin_tel_qual": {
-        "tipo": "botoes",
-        "texto": "Qual *telefone de contato* podemos usar?",
-        "opcoes": [
-          {
-            "id": "este",
-            "titulo": "Este WhatsApp"
-          },
-          {
-            "id": "outro",
-            "titulo": "Outro número"
-          }
-        ],
-        "salvar_em": "fin_tel_opcao",
-        "proximo": {
-          "este": "fin_resumo",
-          "outro": "fin_telefone"
-        }
-      },
-      "fin_telefone": {
-        "tipo": "pergunta",
-        "texto": "Qual o número, com DDD? (ex.: 67 99999-9999)",
-        "salvar_em": "fin_telefone",
-        "validar": "telefone",
         "proximo": "fin_resumo"
       },
       "fin_resumo": {
         "tipo": "mensagem",
-        "texto": "Prontinho! 🏦 Dados para a simulação:\n• Nome: {{fin_nome}}\n• Imóvel: {{tipo}} {{fin_categoria}} em {{regiao}} – {{fin_cidade}}\n• Valor: R$ {{fin_valor}}\n• Renda familiar: R$ {{fin_renda}} ({{fin_tipo_renda}}, {{fin_compor}})\n• Nascimento (mais velho): {{fin_nascimento}}\n• 3+ anos de FGTS: {{fin_fgts}} {{fin_fgts_saldo}}\n• Entrada: R$ {{fin_entrada}}\n• Já tem imóvel na cidade: {{fin_imovel_cidade}} · Já teve financiamento/subsídio: {{fin_beneficio}}\n• Conta na Caixa: {{fin_conta_caixa}}\n• Contato: {{fin_tel_opcao}} {{fin_telefone}}\n\nCom isso o corretor roda a simulação na Caixa e te passa parcela, prazo e se dá para usar o FGTS. 😉",
+        "texto": "Prontinho! 🏦 Dados para a simulação:\n• Nome: {{fin_nome}}\n• Nascimento: {{fin_nascimento}}\n• Contato: {{fin_tel_opcao}} {{fin_telefone}}\n• Renda bruta: R$ {{fin_renda}} ({{fin_tipo_renda}})\n• 3 anos de FGTS: {{fin_fgts}} {{fin_fgts_saldo}}\n• Mais de um comprador/dependente: {{fin_compor}}\n• Imóvel: {{tipo}} em {{regiao}} – {{fin_cidade}} ({{fin_categoria}})\n• Valor: R$ {{fin_valor}}\n• Subsídio desde 2005: {{fin_beneficio}} · Outro imóvel na cidade: {{fin_imovel_cidade}}\n• Entrada: R$ {{fin_entrada}}\n• Conta na Caixa: {{fin_conta_caixa}}\n\nCom isso o corretor roda a simulação na Caixa e te passa parcela, prazo e se dá para usar o FGTS. 😉",
         "proximo": "lead"
       },
       "resumo_compra": {

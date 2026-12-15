@@ -39,7 +39,7 @@ export function fichaDoImovel(i: Imovel): string {
   return linhas.filter((l) => l !== null && l !== "").join("\n");
 }
 
-const CATEGORIA: Record<string, string> = { novo: "Novo / pronto", usado: "Usado", planta: "Na planta" };
+const CATEGORIA: Record<string, string> = { novo: "Comprar novo", planta: "Comprar novo", usado: "Comprar usado" };
 
 /** Variáveis do roteiro preenchidas a partir do imóvel pedido por código. */
 export function varsDoImovel(i: Imovel): Record<string, string> {
@@ -55,6 +55,7 @@ export function varsDoImovel(i: Imovel): Record<string, string> {
   if (valor) v.faixa = valor;
   if (i.valor !== null && i.valor !== undefined && i.valor !== "") v.fin_valor = String(Math.round(Number(i.valor)));
   if (i.cidade) v.fin_cidade = [i.cidade, i.uf].filter(Boolean).join("/");
-  if (i.condicao && CATEGORIA[i.condicao]) v.fin_categoria = CATEGORIA[i.condicao];
+  if (i.tipo && /terreno|lote/i.test(i.tipo)) v.fin_categoria = "Comprar terreno";
+  else if (i.condicao && CATEGORIA[i.condicao]) v.fin_categoria = CATEGORIA[i.condicao];
   return v;
 }

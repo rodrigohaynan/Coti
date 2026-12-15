@@ -60,16 +60,16 @@ Deno.test("imobiliário: aluguel pula a pergunta de pagamento", () => {
 
 Deno.test("imobiliário: financiamento coleta os dados da simulação Caixa", () => {
   let r = iniciar(FLUXO_IMOBILIARIO, vars0);
-  for (const t of ["comprar", "terreno", "Centro", "1", "financiamento", "usado", "350000", "Campo Grande/MS", "6500",
-    "1", "só eu", "15/03/1988", "sim", "20000", "não", "não", "30000", "não", "quero abrir", "Ana Souza Lima"]) {
+  for (const t of ["comprar", "terreno", "Centro", "1", "financiamento", "Ana Souza Lima"]) {
     r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
   }
   assertEquals(r.estado.passo, "fin_cpf");
   r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "123.456.789-00" }); // CPF inválido
   assertEquals(r.estado.passo, "fin_cpf");
-  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "529.982.247-25" });
-  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "outro número" });
-  r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: "67 99999-0000" });
+  for (const t of ["529.982.247-25", "15/03/1988", "outro número", "67 99999-0000", "6500", "sim, 3 anos", "não, só eu",
+    "comprar usado", "350000", "Campo Grande/MS", "não", "não tenho", "1", "20000", "30000", "não", "quero abrir"]) {
+    r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
+  }
   assert(r.finalizado);
   const lead = r.efeitos.find((e) => e.tipo === "criar_lead");
   assert(lead && lead.tipo === "criar_lead");
@@ -94,13 +94,17 @@ Deno.test("imobiliário: vindo de um cód., pula o que já se sabe do imóvel", 
   let r = iniciar(FLUXO_IMOBILIARIO, vars);
   assertEquals(r.estado.passo, "pagamento");
   r = responder(FLUXO_IMOBILIARIO, r.estado, { id_opcao: "financiamento" });
-  assertEquals(r.estado.passo, "fin_renda"); // categoria, valor e cidade já vieram do imóvel
-  for (const t of ["6500", "1", "só eu", "15/03/1988", "não", "não", "não", "0", "não", "1", "Ana Souza", "52998224725", "este whatsapp"]) {
+  assertEquals(r.estado.passo, "fin_nome");
+  for (const t of ["Ana Souza", "52998224725", "15/03/1988", "este whatsapp", "6500", "menos de 3", "não, só eu"]) {
+    r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
+  }
+  assertEquals(r.estado.passo, "fin_beneficio"); // categoria, valor e cidade já vieram do imóvel
+  for (const t of ["não", "não tenho", "1", "0", "não", "1"]) {
     r = responder(FLUXO_IMOBILIARIO, r.estado, { texto: t });
   }
   assert(r.finalizado);
   const resumo = r.saidas.find((s) => s.tipo === "texto" && s.texto.startsWith("Prontinho"));
-  assert(resumo && resumo.tipo === "texto" && resumo.texto.includes("Usado em Santa Emília – Campo Grande/MS"));
+  assert(resumo && resumo.tipo === "texto" && resumo.texto.includes("Casa em Santa Emília – Campo Grande/MS (Comprar usado)"));
   assert(resumo.texto.includes("R$ 270000"));
 
   // imóvel de aluguel vai direto para garantia
