@@ -14,11 +14,12 @@ import {
   transcrever,
   type Turno,
 } from "./agente.ts";
+import { avisar } from "./avisos.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
-type Enviar = (payload: Record<string, unknown>, texto: string, tipo: string, semPausa?: boolean) => Promise<void>;
+type Enviar = (payload: Record<string, unknown>, texto: string, tipo: string, semPausa?: boolean) => Promise<boolean>; // false = a Meta recusou
 interface Entrada {
   db: SupabaseClient;
   empresa: Contexto["empresa"];
@@ -61,15 +62,25 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     contato: { id: e.contato.id, nome: e.contato.nome, wa_id: ev.wa_id },
     conversaId: conversa.id,
     enviarImovel: async (imovel, fotos, ficha) => {
-      if (!fotos.length) return await e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha }), ficha, "texto");
-      await e.enviarSaida(payloadImagem(ev.wa_id, fotos[0], ficha), ficha, "image");
-      for (const f of fotos.slice(1)) {
-        await e.enviarSaida(payloadImagem(ev.wa_id, f), `📷 Foto do imóvel cód. ${imovel.codigo}`, "image", true);
+      const soTexto = () => e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha }), ficha, "texto");
+      if (!fotos.length) return { fotos: 0, ficha: await soTexto() };
+      // A ficha vai na legenda da primeira foto. Se a foto for recusada, vai em texto.
+      const capa = await e.enviarSaida(payloadImagem(ev.wa_id, fotos[0], ficha), ficha, "image");
+      const entregue = { fotos: capa ? 1 : 0, ficha: capa || (await soTexto()) };
+      for (const f of entregue.ficha ? fotos.slice(1) : []) {
+        if (await e.enviarSaida(payloadImagem(ev.wa_id, f), `📷 Foto do imóvel cód. ${imovel.codigo}`, "image", true)) entregue.fotos++;
       }
+      if (!entregue.fotos) {
+        await avisar(db, e.empresa.id, {
+          titulo: `📷 Mande as fotos a ${e.contato.nome ?? "um cliente"}`,
+          texto: `A Meta recusou as fotos do imóvel cód. ${imovel.codigo}.`,
+        });
+      }
+      return entregue;
     },
   };
   try {
-    if (!(await souAUltima(e)) || !(await roboAtivo(e))) return true;
+    if (!(await souAUltima(e)) || !(await roboAtivo(e)) || (await jaRetomada(e))) return true;
     let r: Resposta;
     try {
       if (await passouDoLimite(ctx)) throw new ErroIA("Limite diário de respostas da IA atingido");
@@ -103,6 +114,13 @@ async function roboAtivo(e: Entrada): Promise<boolean> {
   if (data?.status !== "bot") return false;
   e.conversa.fluxo_estado = data.fluxo_estado;
   return true;
+}
+/** Mensagem retomada pela rede de segurança enquanto a resposta original ainda andava: só uma vale. */
+async function jaRetomada(e: Entrada): Promise<boolean> {
+  if (e.conversa.fluxo_estado?.retomada !== e.mensagemId) return false;
+  const { data } = await e.db.from("mensagens").select("direcao")
+    .eq("conversa_id", e.conversa.id).order("criado_em", { ascending: false }).limit(1);
+  return data?.[0]?.direcao === "saida";
 }
 async function souAUltima(e: Entrada): Promise<boolean> {
   const { data } = await e.db.from("mensagens").select("id, criado_em, tipo")

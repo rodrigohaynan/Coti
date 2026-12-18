@@ -4,7 +4,7 @@ import { iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { avisar } from "../_shared/avisos.ts";
 import { assinar, comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
 import { tokenRecusado } from "../_shared/whatsapp.ts";
-import { processarMensagem } from "../whatsapp-webhook/handler.ts";
+import { processarMensagem, respostaPendente } from "../whatsapp-webhook/handler.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -27,6 +27,25 @@ export async function sincronizarTudo(db: SupabaseClient) {
       });
     })
   ));
+  await retomarParadas(db).catch((e) => console.error("Retomar", e));
+}
+
+/**
+ * Rede de segurança: se o servidor caiu no meio de uma resposta, a mensagem do
+ * cliente ficaria parada. Procura as que esperam há mais de 90 segundos e responde.
+ */
+async function retomarParadas(db: SupabaseClient) {
+  const { data, error } = await db.from("conversas")
+    .select("id, empresa_id, canal_id, contato_id, status, fluxo_estado, robo_ocupado_ate, empresas(config)")
+    .eq("status", "bot")
+    .gt("ultima_entrada_em", new Date(Date.now() - 60 * MINUTO).toISOString())
+    .lt("ultima_entrada_em", new Date(Date.now() - 1.5 * MINUTO).toISOString());
+  if (error) throw error;
+  await Promise.all(((data ?? []) as Qualquer[]).map(async (c) => {
+    if (c.robo_ocupado_ate && Date.parse(c.robo_ocupado_ate) > Date.now()) return; // respondendo agora
+    if (!iaLigada(c.empresas) || !(await iaLiberada(db, c.empresa_id))) return;
+    await (await respostaPendente(db, c, true))?.();
+  }));
 }
 
 export async function sincronizar(db: SupabaseClient, canal: Qualquer) {

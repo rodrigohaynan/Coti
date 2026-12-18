@@ -110,6 +110,14 @@ class Consulta {
     this.filtros.push((r) => r[c] !== v);
     return this;
   }
+  gt(c: string, v: any) {
+    this.filtros.push((r) => r[c] != null && r[c] > v);
+    return this;
+  }
+  lt(c: string, v: any) {
+    this.filtros.push((r) => r[c] != null && r[c] < v);
+    return this;
+  }
   ilike(c: string, v: string) {
     this.filtros.push((r) => String(r[c]).toLowerCase() === v.toLowerCase());
     return this;

@@ -25,7 +25,7 @@ export interface Contexto {
   contato?: { id: string; nome: string | null; wa_id: string };
   conversaId?: string;
   simular?: boolean; // teste no CRM: consulta de verdade, mas não grava nem envia
-  enviarImovel?: (imovel: Imovel, fotos: string[], ficha: string) => Promise<void>;
+  enviarImovel?: (imovel: Imovel, fotos: string[], ficha: string) => Promise<{ fotos: number; ficha: boolean }>;
 }
 export interface Resposta {
   textos: string[];
@@ -334,15 +334,20 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
       // O WhatsApp só aceita foto em JPG ou PNG
       const fotos = [...new Set([i.foto_url, ...(i.crm?.photos ?? [])])].filter((f) => f && !/\.(webp|avif|gif)(\?|$)/i.test(f))
         .slice(0, 5) as string[];
-      r.acoes.push(`Enviou a ficha do cód. ${i.codigo}${fotos.length ? ` com ${fotos.length} foto(s)` : ""}`);
+      let entregue = { fotos: fotos.length, ficha: true };
+      if (gravar) entregue = await c.enviarImovel?.(i, fotos, fichaDoImovel(i)) ?? entregue;
+      r.acoes.push(`Enviou a ficha do cód. ${i.codigo}${entregue.fotos ? ` com ${entregue.fotos} foto(s)` : ""}`);
+      if (!entregue.ficha) return { erro: "Nada foi entregue ao cliente. Não diga que enviou. Diga que o corretor vai mandar as fotos por aqui." };
       if (gravar) {
-        await c.enviarImovel?.(i, fotos, fichaDoImovel(i));
         await mudarFicha(c, (d) => {
           d.memory.presented = [...new Set([...d.memory.presented, i.id])];
           d.memory.propertyId = i.id;
         }, "Imóveis apresentados");
       }
-      return { ok: true, enviado: "fotos e ficha", fotos: fotos.length };
+      if (fotos.length && !entregue.fotos) {
+        return { ok: true, enviado: "só a ficha, em texto", fotos: 0, aviso: "As fotos não foram entregues. Não diga que enviou fotos. Diga que o corretor vai mandá-las por aqui." };
+      }
+      return { ok: true, enviado: entregue.fotos ? "fotos e ficha" : "só a ficha: este imóvel não tem fotos", fotos: entregue.fotos };
     }
     case "consultar_agenda": {
       const { agenda, visitas, semAgenda } = await lerAgenda(c);

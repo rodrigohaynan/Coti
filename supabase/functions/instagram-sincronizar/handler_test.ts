@@ -57,6 +57,8 @@ function preparar() {
     if (p.endsWith("/messages") && init.method === "POST") {
       const c = JSON.parse(init.body);
       if (modo.foraDaJanela) return erro(10, "(#10) outside of allowed window");
+      // A Meta exige "attachment" no singular para uma foto
+      if (c.message.attachments || (c.message.attachment && modo.semFoto)) return erro(100, "(#100) Field message[attachments][0] must be a valid json object");
       enviados.push(c);
       const id = `out${++n}`;
       conversas.c1?.push(msg(EU, c.message.text ?? "", 0, { id }));
@@ -272,3 +274,50 @@ Deno.test("partes puras", () => {
   igual(ler({ story: { mention: {} } }), "[Mencionou você em um story]");
   igual(ler({ message: "oi", story: { reply_to: {} } }), "oi");
 });
+
+Deno.test({ name: "fotos no Direct: formato certo; recusadas, vai a ficha e o robô não mente", ...opcoes, fn: async () => {
+  for (const semFoto of [false, true]) {
+    preparar();
+    await conectar();
+    modo.semFoto = semFoto;
+    db.linhas("imoveis").push({ id: "i", empresa_id: "emp", codigo: "12", titulo: "Casa", finalidade: "venda", tipo: "Casa", cidade: "Campo Grande", valor: 270000, foto_url: "https://f/1.jpg", ativo: true, crm: { photos: ["https://f/1.jpg", "https://f/2.jpg"] } });
+    conversas.c1 = [msg(ANA, "manda foto da 12", 3)];
+    roteiro = [usa("enviar_imovel", { codigo: "12" }), diz("Gostou?")];
+    await ler();
+    const fotos = enviados.filter((e) => e.message.attachment).map((e) => e.message.attachment);
+    const lido = JSON.parse(pedidos[1].messages.at(-1).content[0].content);
+    igual(enviados.filter((e) => e.message.text?.includes("270.000")).length, 1); // a ficha chega nos dois casos
+    igual(fotos, semFoto ? [] : ["https://f/1.jpg", "https://f/2.jpg"].map((url) => ({ type: "image", payload: { url } })));
+    igual([lido.fotos, !!lido.aviso], semFoto ? [0, true] : [2, false]);
+  }
+} });
+
+Deno.test({ name: "resposta interrompida é retomada uma vez só", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "oi", 5)];
+  roteiro = [diz("Oi!")];
+  await ler();
+  // Desfaz a resposta, como se o servidor tivesse caído antes de enviar
+  const apagar = () => (db.tabelas.mensagens = db.linhas("mensagens").filter((m) => m.direcao === "entrada"));
+  apagar();
+  conversas.c1.length = 1;
+  db.linhas("canais_whatsapp")[0].sincronizado_em = new Date().toISOString();
+  const passou = (min: number) => db.linhas("mensagens")[0].criado_em = conversa().ultima_entrada_em = new Date(Date.now() - min * 60000).toISOString();
+  conversas = {};
+  roteiro = [diz("Desculpe a demora!")];
+  passou(0.5);
+  await ler();
+  igual(enviados.length, 1); // ainda pode estar sendo respondida
+  passou(3);
+  conversa().robo_ocupado_ate = new Date(Date.now() + 60000).toISOString();
+  await ler();
+  igual(enviados.length, 1);
+  conversa().robo_ocupado_ate = null;
+  await ler();
+  igual(enviados.at(-1).message.text, "Desculpe a demora!");
+  await ler();
+  apagar();
+  await ler();
+  igual(enviados.length, 2);
+} });

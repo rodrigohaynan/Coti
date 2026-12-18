@@ -78,7 +78,7 @@ export async function enviarInstagram(contaId: string, token: string, payload: Q
   }
   let id = "";
   if (payload.type === "image") {
-    id = await mandar({ attachments: { type: "image", payload: { url: payload.image.link } } });
+    id = await mandar({ attachment: { type: "image", payload: { url: payload.image.link } } });
   }
   for (const t of partes(texto)) id = await mandar({ text: t });
   return `ig:${id}`;

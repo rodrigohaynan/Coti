@@ -26,6 +26,9 @@ import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
 import { ehInstagram } from "../_shared/instagram.ts";
 
+// deno-lint-ignore no-explicit-any
+type Qualquer = any;
+
 export async function tratarRequisicao(req: Request, db: SupabaseClient): Promise<Response> {
   const VERIFY_TOKEN = Deno.env.get("WA_VERIFY_TOKEN") ?? "";
   const APP_SECRET = Deno.env.get("WA_APP_SECRET") ?? "";
@@ -133,6 +136,48 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
   await atenderConversa(db, { canal, contato, conversa, token, ev, mensagemId: inserida[0].id });
 }
 
+/**
+ * Prepara a resposta à última mensagem do cliente, se ela ficou sem resposta.
+ * Devolve a tarefa pronta para rodar, ou null quando não há o que responder.
+ * `estrita`: qualquer saída depois da mensagem, mesmo recusada, conta como resposta.
+ */
+export async function respostaPendente(db: SupabaseClient, conversa: Qualquer, estrita = false): Promise<(() => Promise<void>) | null> {
+  const { data: ultimas } = await db.from("mensagens").select("id, direcao, tipo, texto, conteudo, status, wa_message_id, criado_em")
+    .eq("conversa_id", conversa.id).order("criado_em", { ascending: false }).limit(20);
+  const m = ((ultimas ?? []) as Qualquer[]).find((x) => x.direcao === "entrada" || estrita || x.status !== "falhou");
+  if (m?.direcao !== "entrada" || m.tipo === "reaction" || Date.now() - Date.parse(m.criado_em) >= 864e5) return null;
+  if (estrita) {
+    // Uma nova tentativa por mensagem, para nunca entrar em repetição
+    if (conversa.fluxo_estado?.retomada === m.id) return null;
+    conversa.fluxo_estado = { ...(conversa.fluxo_estado ?? {}), retomada: m.id };
+    await db.from("conversas").update({ fluxo_estado: conversa.fluxo_estado }).eq("id", conversa.id);
+  }
+  const { data: canal } = await db.from("canais_whatsapp")
+    .select("id, empresa_id, ativo, phone_number_id, empresas(nome, segmento, config)").eq("id", conversa.canal_id).maybeSingle();
+  const { data: contato } = await db.from("contatos").select("id, nome, tags, wa_id").eq("id", conversa.contato_id).maybeSingle();
+  const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", conversa.canal_id).maybeSingle();
+  if (!canal?.ativo || !contato || !segredo) return null;
+  return () =>
+    atenderConversa(db, {
+      canal,
+      contato,
+      conversa,
+      token: segredo.access_token,
+      mensagemId: m.id,
+      ev: {
+        tipo: "mensagem",
+        phone_number_id: canal.phone_number_id,
+        wa_id: contato.wa_id,
+        wa_message_id: m.wa_message_id,
+        timestamp: Date.parse(m.criado_em) / 1000,
+        formato: m.tipo,
+        texto: m.texto ?? undefined,
+        midia_id: m.conteudo?.midia_id,
+        bruto: {},
+      },
+    });
+}
+
 /** Responde à mensagem já gravada ou, se o robô não está na conversa, avisa o corretor. */
 export async function atenderConversa(
   db: SupabaseClient,
@@ -202,6 +247,7 @@ export async function atenderConversa(
     await db.from("conversas")
       .update({ ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: new Date().toISOString() })
       .eq("id", conversa.id);
+    return !erro;
   };
 
   // 5) Atendente com IA. Sem chave, desligada ou com falha, segue o roteiro fixo.
