@@ -22,6 +22,12 @@ export function formatarValor(valor: number | string | null | undefined): string
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 }
 
+/** O preço vale pelo cadastro: tira da descrição a linha de valor copiada do anúncio, que pode estar velha. */
+export const semPrecoAntigo = (descricao: string | null | undefined) =>
+  descricao?.split("\n").filter((l) =>
+    !/^[^\p{L}\d]*(valor|preço)(\s+(de venda|do imóvel|à vista|total))?\s*:?\s*R\$\s*[\d.,]+(\s*mil)?[^\p{L}\d]*$/iu.test(l)
+  ).join("\n").trim();
+
 /** Ficha do imóvel em texto de WhatsApp (negrito com *asteriscos*). */
 export function fichaDoImovel(i: Imovel): string {
   const valor = formatarValor(i.valor);
@@ -33,7 +39,7 @@ export function fichaDoImovel(i: Imovel): string {
     valor ? `💰 ${valor}${i.finalidade === "aluguel" ? "/mês" : ""}` : null,
     [i.quartos ? `${i.quartos} quarto${i.quartos > 1 ? "s" : ""}` : null, i.area_m2 ? `${Number(i.area_m2)} m²` : null]
       .filter(Boolean).join(" · ") || null,
-    i.descricao ? `\n${i.descricao}` : null,
+    i.descricao ? `\n${valor ? semPrecoAntigo(i.descricao) : i.descricao}` : null,
     i.link ? `\n🔗 Mais fotos: ${i.link}` : null,
   ];
   return linhas.filter((l) => l !== null && l !== "").join("\n");

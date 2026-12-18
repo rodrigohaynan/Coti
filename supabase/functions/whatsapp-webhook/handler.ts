@@ -16,6 +16,7 @@ import {
   resumoMensagem,
   tempoDigitando,
   textoDaSaida,
+  tokenRecusado,
 } from "../_shared/whatsapp.ts";
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
 import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
@@ -146,6 +147,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
   }
 
   let enviadas = 0;
+  let avisouToken = false;
   const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string, semPausa = false) => {
     let wamid: string | null = null;
     let erro: string | null = null;
@@ -158,6 +160,13 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
       wamid = await enviar(ev.phone_number_id, token, payload);
     } catch (e) {
       erro = String((e as Error).message ?? e);
+      if (tokenRecusado(e) && !avisouToken) {
+        avisouToken = true;
+        await avisar(db, canal.empresa_id, {
+          titulo: `⚠️ ${contato.nome ?? "Um cliente"} ficou sem resposta`,
+          texto: "A Meta recusou o acesso do número. Troque o token no CRM, em Robô do WhatsApp.",
+        });
+      }
     }
     await db.from("mensagens").insert({
       empresa_id: canal.empresa_id,

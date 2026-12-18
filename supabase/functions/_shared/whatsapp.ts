@@ -245,6 +245,9 @@ export class ErroWhatsApp extends Error {
   }
 }
 
+/** Token vencido, revogado ou inválido: nada mais sai até trocar o token. */
+export const tokenRecusado = (e: unknown) => e instanceof ErroWhatsApp && [0, 102, 190].includes(e.codigo ?? -1);
+
 async function graph(caminho: string, token: string, init: RequestInit = {}): Promise<Qualquer> {
   const resp = await fetch(`${GRAPH}/${caminho}`, {
     ...init,
@@ -253,7 +256,10 @@ async function graph(caminho: string, token: string, init: RequestInit = {}): Pr
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const e = json?.error ?? {};
-    throw new ErroWhatsApp(e.error_user_msg ?? e.message ?? `Erro HTTP ${resp.status}`, e.code, json);
+    const texto = e.error_user_msg ?? e.message ?? `Erro HTTP ${resp.status}`;
+    const erro = new ErroWhatsApp(texto, e.code ?? (resp.status === 401 ? 190 : undefined), json);
+    if (tokenRecusado(erro)) erro.message = `A Meta recusou o acesso do número. Troque o token. (${erro.codigo}: ${texto})`;
+    throw erro;
   }
   return json;
 }

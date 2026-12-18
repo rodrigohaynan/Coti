@@ -5,7 +5,7 @@
 // =====================================================================
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "./avisos.ts";
-import { fichaDoImovel, formatarValor, type Imovel } from "./imoveis.ts";
+import { fichaDoImovel, formatarValor, type Imovel, semPrecoAntigo } from "./imoveis.ts";
 import { cpfValido, normalizar } from "./motor.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -280,7 +280,7 @@ function paraIA(i: Qualquer, hoje: string) {
     quartos: i.quartos,
     banheiros: crm.baths || null,
     area_m2: i.area_m2 && Number(i.area_m2),
-    descricao: i.descricao?.slice(0, 900),
+    descricao: (i.valor ? semPrecoAntigo(i.descricao) : i.descricao)?.slice(0, 900),
     tem_fotos: !!i.foto_url,
     aviso: antigo ? "Anúncio conferido há mais de 7 dias: diga que o corretor vai confirmar se ainda está disponível." : null,
   });

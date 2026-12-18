@@ -9,9 +9,10 @@ Deno.env.set("WA_ATRASO_DIGITANDO", "0.01"); // 6 s viram 60 ms
 const { tratarRequisicao } = await import("./handler.ts");
 const { tratarAcao } = await import("../robo-ia/handler.ts");
 const { arrumarTurnos, baloes, horariosLivres, instrucoes } = await import("../_shared/agente.ts");
+const { semPrecoAntigo } = await import("../_shared/imoveis.ts");
 const { cifrar, enderecoValido } = await import("../_shared/avisos.ts");
 
-let db: BancoFalso;
+let db: BancoFalso, tokenVencido = false;
 let enviados: any[], pedidos: any[], avisos: any[], roteiro: any[], demora: number;
 const texto = (t: string) => ({ stop_reason: "end_turn", content: [{ type: "text", text: t }], usage: { input_tokens: 10, output_tokens: 5 } });
 const usa = (...u: [string, any][]) => ({
@@ -48,7 +49,8 @@ const falsoFetch = async (url: any, init?: any) => {
     const id = url.split("/").pop()!;
     if (id.startsWith("midia-")) return Response.json({ url: `https://arquivo.teste/${id}` });
     const corpo = JSON.parse(init?.body ?? "{}");
-    if (corpo.status !== "read") {
+    if (tokenVencido) return Response.json({ error: { message: "Authentication Error", code: 190 } }, { status: 401 });
+    if (init?.method === "POST" && corpo.status !== "read") {
       enviados.push(corpo);
       return Response.json({ messages: [{ id: `out.${++n}` }] });
     }
@@ -226,6 +228,27 @@ Deno.test({ name: "falha da IA: roteiro fixo no começo, corretor no meio", ...o
   igual(avisos.length, 1);
   igual(conversa().robo_ocupado_ate, null);
 } });
+
+Deno.test({ name: "token da Meta recusado: avisa o corretor e mostra no CRM", ...opcoes, fn: async () => {
+  await preparar();
+  tokenVencido = true;
+  roteiro = [texto("Oi!\n\nTudo bem?"), texto("Oi, Ana!")];
+  await chega("oi");
+  const falhas = db.linhas("mensagens").filter((m) => m.status === "falhou");
+  igual([falhas.length, avisos.length, conversa().status], [2, 1, "bot"]);
+  assert(falhas[0].erro.includes("Troque o token") && falhas[0].erro.includes("190"));
+  const s = () => tratarAcao(db as any, "u", "dono", { empresa_id: "emp", acao: "situacao" });
+  igual((await s()).dados.numero.ok, false);
+  tokenVencido = false;
+  igual((await s()).dados.numero.ok, true);
+  await chega("oi?"); // o que não chegou não entra no histórico: responde de novo
+  igual(pedidos[1].messages.length, 1);
+  igual(textos(), ["Oi, Ana!"]);
+} });
+
+Deno.test("preço vale pelo cadastro", () => {
+  igual(semPrecoAntigo("Casa\n💰 Valor: R$ 315.000\nValor do condomínio: R$ 300\nÓtima"), "Casa\nValor do condomínio: R$ 300\nÓtima");
+});
 
 Deno.test({ name: "sem chave, desligada ou no jurídico, segue o roteiro fixo", ...opcoes, fn: async () => {
   await preparar();

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
+import { dadosDoNumero, tokenRecusado } from "../_shared/whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -27,6 +28,22 @@ async function chaveAceita(): Promise<boolean | null> {
   return !r || r.status >= 500 || r.status === 429 ? null : r.ok;
 }
 
+/** Confere na Meta se o token do número ainda vale. null = não deu para saber. */
+async function numeroAceito(db: SupabaseClient, empresaId: string): Promise<{ ok: boolean | null; motivo?: string } | null> {
+  const { data: canais } = await db.from("canais_whatsapp").select("id, phone_number_id")
+    .eq("empresa_id", empresaId).eq("ativo", true).limit(1);
+  const canal = canais?.[0];
+  if (!canal) return null;
+  const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", canal.id).maybeSingle();
+  if (!segredo) return { ok: false, motivo: "Falta o token." };
+  try {
+    await dadosDoNumero(canal.phone_number_id, segredo.access_token);
+    return { ok: true };
+  } catch (e) {
+    return tokenRecusado(e) ? { ok: false, motivo: (e as Error).message } : { ok: null };
+  }
+}
+
 export async function tratarAcao(db: SupabaseClient, usuario: string, papel: string, corpo: Qualquer): Promise<Saida> {
   const empresaId = String(corpo.empresa_id);
   const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle();
@@ -45,6 +62,7 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         chave_aceita: comChave ? await chaveAceita() : null,
         audio: !!(Deno.env.get("GROQ_API_KEY") || Deno.env.get("OPENAI_API_KEY")),
         modelo: MODELO(),
+        numero: await numeroAceito(db, empresaId),
         uso: uso ?? [],
         avisos_chave: await chavePublica(db),
       });
