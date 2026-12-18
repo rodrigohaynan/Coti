@@ -198,6 +198,17 @@ Deno.test({ name: "Meta recusa a resposta: passa para o corretor; devolver ao ro
   igual(enviados.length, 1);
 } });
 
+Deno.test({ name: "áudio do Direct, que a Meta não entrega: o robô é orientado a pedir texto", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "", 5, { is_unsupported: true })];
+  roteiro = [diz("Por aqui não consigo ouvir áudio. Pode escrever?")];
+  await ler();
+  const aviso = pedidos[0].messages[0].content[0].text;
+  assert(aviso.includes("quase sempre um áudio") && pedidos[0].system[0].text.includes(aviso));
+  igual(enviados.length, 1);
+} });
+
 Deno.test({ name: "chave desligada cala o robô até em conversa dele", ...opcoes, fn: async () => {
   preparar();
   await conectar();
@@ -255,4 +266,9 @@ Deno.test("partes puras", () => {
   const c = { id: "999", idApp: "app1", usuario: "eu", nome: "" };
   igual(lerMensagem({ id: "1", created_time: "2026-12-18T04:00:00+0000", from: { id: "app1" }, to: { data: [{ id: "5" }] }, message: "a" }, c)?.minha, true);
   igual(lerMensagem({ id: "1" }, c), null);
+  const ler = (x: any) => lerMensagem({ id: "1", created_time: "2026-12-18T04:00:00+0000", from: { id: "5" }, message: "", ...x }, c)!.texto;
+  assert(ler({ is_unsupported: true }).includes("áudio"));
+  igual(ler({ shares: { data: [{ link: "https://www.instagram.com/p/abc/?x=1" }] } }), "[Compartilhou: https://www.instagram.com/p/abc/]");
+  igual(ler({ story: { mention: {} } }), "[Mencionou você em um story]");
+  igual(ler({ message: "oi", story: { reply_to: {} } }), "oi");
 });

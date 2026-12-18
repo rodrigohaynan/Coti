@@ -6,7 +6,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "./avisos.ts";
 import { fichaDoImovel, formatarValor, type Imovel, semPrecoAntigo } from "./imoveis.ts";
-import { ehInstagram } from "./instagram.ts";
+import { ehInstagram, NAO_LIBERADA } from "./instagram.ts";
 import { cpfValido, normalizar } from "./motor.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -479,6 +479,7 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
   const formato = instagram
     ? `- Escreva sem negrito, títulos nem tabelas.
 - Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada.
+- "${NAO_LIBERADA}" significa que o cliente mandou um áudio e você não consegue ouvir. Diga que por aqui não dá para ouvir áudio e peça, com gentileza, para ele escrever. Não fale em arquivo nem em publicação.
 - Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
     : "- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.";
   return `Você é ${ia.nome || "LIA"}, assistente virtual de ${corretor}, corretor de imóveis. Você atende clientes no ${instagram ? "Direct do Instagram" : "WhatsApp"}.

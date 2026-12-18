@@ -132,6 +132,8 @@ export async function perfil(igsid: string, token: string): Promise<{ nome: stri
 // ---------------------------------------------------------------------
 // Leitura
 // ---------------------------------------------------------------------
+// A API não entrega áudio gravado no Direct: vem só is_unsupported, sem arquivo
+export const NAO_LIBERADA = "[Mensagem que o Instagram não libera para o CRM, quase sempre um áudio. Abra no Instagram para ver]";
 export interface MensagemIG {
   id: string;
   quando: number; // ms
@@ -140,6 +142,14 @@ export interface MensagemIG {
   texto: string;
   formato: string;
   arquivo?: string;
+}
+/** O que chegou no lugar do texto, em palavras. */
+function semTexto(m: Qualquer): string {
+  const link = m.shares?.data?.[0]?.link;
+  if (link) return `[Compartilhou: ${String(link).split("?")[0]}]`;
+  if (m.story?.mention) return "[Mencionou você em um story]";
+  if (m.story) return "[Respondeu ao seu story]";
+  return m.is_unsupported ? NAO_LIBERADA : "";
 }
 function anexo(m: Qualquer): { formato: string; arquivo?: string } {
   const a = m.attachments?.data?.[0];
@@ -163,7 +173,7 @@ export function lerMensagem(m: Qualquer, conta: Conta): MensagemIG | null {
     quando,
     minha,
     outro: { id: `ig:${outro.id}`, usuario: outro.username ?? "" },
-    texto: m.message ?? "",
+    texto: m.message || semTexto(m),
     ...anexo(m),
   };
 }
@@ -204,7 +214,7 @@ export async function conversasRecentes(
     const campos = "id,created_time,from,to,message";
     let lista: Qualquer[];
     try {
-      lista = (await ig(`${c.id}?fields=messages{${campos},attachments}`, token)).messages?.data ?? [];
+      lista = (await ig(`${c.id}?fields=messages{${campos},attachments,shares,story,is_unsupported}`, token)).messages?.data ?? [];
     } catch (e) {
       if (tokenRecusado(e) || !(e instanceof ErroWhatsApp) || e.codigo !== 100) throw e;
       // Forma mínima descrita na documentação: uma consulta por mensagem
