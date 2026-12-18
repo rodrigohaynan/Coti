@@ -20,6 +20,9 @@ import {
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
 import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
 import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
+import { iaLigada } from "../_shared/agente.ts";
+import { atenderComIA } from "../_shared/conversa_ia.ts";
+import { avisar } from "../_shared/avisos.ts";
 
 export async function tratarRequisicao(req: Request, db: SupabaseClient): Promise<Response> {
   const VERIFY_TOKEN = Deno.env.get("WA_VERIFY_TOKEN") ?? "";
@@ -128,16 +131,29 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
     await db.from("contatos").update({ dados: { origem_anuncio: ev.referral } }).eq("id", contato.id);
   }
 
-  // 5) Robô
-  if (conversa.status !== "bot") return;
+  // Corretor atendendo: só avisa o celular
+  if (conversa.status !== "bot") {
+    if (empresa?.segmento === "imobiliario" && ev.formato !== "reaction") {
+      const { data: ficha } = await db.from("crm_clientes")
+        .select("id, nome").eq("empresa_id", canal.empresa_id).eq("contato_id", contato.id).maybeSingle();
+      await avisar(db, canal.empresa_id, {
+        titulo: `💬 ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
+        texto: resumoMensagem(ev),
+        cliente: ficha?.id,
+      });
+    }
+    return;
+  }
 
   let enviadas = 0;
-  const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string) => {
+  const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string, semPausa = false) => {
     let wamid: string | null = null;
     let erro: string | null = null;
     // "digitando…" antes de cada mensagem, para parecer uma conversa
-    await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
-    await new Promise((ok) => setTimeout(ok, tempoDigitando(texto)));
+    if (!semPausa) {
+      await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
+      await new Promise((ok) => setTimeout(ok, tempoDigitando(texto)));
+    }
     try {
       wamid = await enviar(ev.phone_number_id, token, payload);
     } catch (e) {
@@ -160,6 +176,27 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
       .update({ ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: new Date().toISOString() })
       .eq("id", conversa.id);
   };
+
+  // 5) Atendente com IA. Sem chave, desligada ou com falha, segue o roteiro fixo.
+  if (iaLigada(empresa)) {
+    await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
+    const atendeu = await atenderComIA({
+      db,
+      empresa: { id: canal.empresa_id, nome: empresa.nome, config: empresa.config },
+      contato,
+      conversa,
+      mensagemId: inserida[0].id,
+      ev,
+      token,
+      enviarSaida,
+    });
+    if (atendeu) {
+      if (enviadas) {
+        await db.from("conversas").update({ fluxo_estado: { ...(conversa.fluxo_estado ?? {}), ia: true } }).eq("id", conversa.id);
+      }
+      return;
+    }
+  }
 
   const estadoAtual = (conversa.fluxo_estado ?? {}) as Estado & { iniciado?: boolean };
   const primeiroNome = (contato.nome ?? "").split(" ")[0];

@@ -16,6 +16,8 @@ const UNICOS: Record<string, string[][]> = {
   mensagens: [["wa_message_id"]],
   canais_whatsapp: [["phone_number_id"]],
   canais_segredos: [["canal_id"]],
+  crm_clientes: [["empresa_id", "contato_id"]],
+  avisos_aparelhos: [["endpoint"]],
 };
 
 export class BancoFalso {
@@ -51,6 +53,18 @@ export class BancoFalso {
       const m = this.linhas("mensagens").find((r) => r.wa_message_id === args.p_wamid);
       if (m) m.status = args.p_status;
     }
+    if (nome === "ocupar_robo") {
+      const c = this.linhas("conversas").find((r) => r.id === args.p_conversa)!;
+      const livre = !c.robo_ocupado_ate || Date.parse(c.robo_ocupado_ate) < Date.now();
+      if (livre) c.robo_ocupado_ate = new Date(Date.now() + args.p_segundos * 1000).toISOString();
+      return Promise.resolve({ data: livre, error: null });
+    }
+    if (nome === "somar_uso_robo") {
+      const uso = this.linhas("robo_uso");
+      const u = uso.find((r) => r.empresa_id === args.p_empresa && r.dia === args.p_dia);
+      if (u) u.respostas++;
+      else uso.push({ empresa_id: args.p_empresa, dia: args.p_dia, respostas: 1 });
+    }
     return Promise.resolve({ data: null, error: null });
   }
 }
@@ -58,10 +72,12 @@ export class BancoFalso {
 class Consulta {
   private filtros: ((r: Linha) => boolean)[] = [];
   private colunas = "*";
-  private op: "select" | "insert" | "update" | "upsert" = "select";
+  private op: "select" | "insert" | "update" | "upsert" | "delete" = "select";
   private dados: Linha | null = null;
   private opcoes: any = {};
   private retornar = false;
+  private ordem: [string, number][] = [];
+  private maximo = Infinity;
 
   constructor(private db: BancoFalso, private tabela: string) {}
 
@@ -98,7 +114,16 @@ class Consulta {
     this.filtros.push((r) => String(r[c]).toLowerCase() === v.toLowerCase());
     return this;
   }
-  order() {
+  delete() {
+    this.op = "delete";
+    return this;
+  }
+  order(c = "criado_em", o: any = {}) {
+    this.ordem.push([c, o.ascending === false ? -1 : 1]);
+    return this;
+  }
+  limit(n: number) {
+    this.maximo = n;
     return this;
   }
   maybeSingle() {
@@ -126,7 +151,21 @@ class Consulta {
     let afetadas: Linha[] = [];
 
     if (this.op === "select") {
+      const numero = (v: any) => Number(/^id-(\d+)$/.exec(String(v))?.[1] ?? NaN);
       afetadas = linhas.filter((r) => this.filtros.every((f) => f(r)));
+      if (this.ordem.length) {
+        afetadas.sort((a, b) => {
+          for (const [c, s] of this.ordem) {
+            const dif = c === "id" ? numero(a.id) - numero(b.id) : a[c] < b[c] ? -1 : a[c] > b[c] ? 1 : 0;
+            if (dif) return dif * s;
+          }
+          return 0;
+        });
+      }
+      afetadas = afetadas.slice(0, this.maximo);
+    } else if (this.op === "delete") {
+      afetadas = linhas.filter((r) => this.filtros.every((f) => f(r)));
+      this.db.tabelas[this.tabela] = linhas.filter((r) => !afetadas.includes(r));
     } else if (this.op === "insert") {
       const nova = { id: this.db.novoId(), criado_em: new Date().toISOString(), ...this.dados };
       if (this.conflito(nova)) return { data: null, error: { message: "duplicate key" } };

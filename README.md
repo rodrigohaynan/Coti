@@ -101,3 +101,20 @@ deno task painel   # regenera painel/motor.js e painel/modelos.json após mudar 
   (o cliente conecta o próprio número com poucos cliques, inclusive em Coexistência).
 - Convite de membros da equipe pelo painel, horário de atendimento e mensagem fora do expediente.
 - Lembretes por modelo de utilidade (visitas, audiências, prazos).
+
+## Robô com IA (imobiliário)
+
+Com o segredo `ANTHROPIC_API_KEY` no Supabase, o robô das empresas do segmento imobiliário conversa em
+texto livre (Claude): consulta imóveis, reserva visita, preenche a ficha do CRM, lê foto e PDF e chama o
+corretor com resumo e aviso no celular. Sem a chave, com a IA desligada ou em caso de falha no início da
+conversa, segue o roteiro de botões.
+
+| Segredo | Para quê |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | liga a IA |
+| `GROQ_API_KEY` | transcreve áudios (opcional) |
+| `IA_MODELO` | troca o modelo (padrão `claude-haiku-5-5`) |
+| `IA_ESPERA_MS` | espera para juntar mensagens seguidas (padrão 6000) |
+
+Código: `_shared/agente.ts` (regras e ferramentas), `_shared/conversa_ia.ts` (WhatsApp), `_shared/avisos.ts`
+(Web Push) e `robo-ia` (ações do CRM). O roteiro jurídico não usa IA.

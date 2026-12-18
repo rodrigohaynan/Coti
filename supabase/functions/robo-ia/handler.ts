@@ -1,0 +1,107 @@
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { atender, ErroIA, iaDisponivel, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
+
+// deno-lint-ignore no-explicit-any
+type Qualquer = any;
+type Saida = { status: number; dados: Qualquer };
+const ok = (dados: Qualquer): Saida => ({ status: 200, dados });
+const falha = (status: number, erro: string, mensagem: string): Saida => ({ status, dados: { erro, mensagem } });
+
+/** Traduz o erro da IA em algo que o corretor consiga resolver. */
+export function explicar(e: unknown): string {
+  const t = String((e as Error)?.message ?? e);
+  if (/credit balance|billing/i.test(t)) return "A conta da Anthropic está sem crédito. Coloque crédito e teste de novo.";
+  if (/IA 401|IA 403/.test(t)) return "A chave da Anthropic não foi aceita. Confira se copiou inteira.";
+  if (/IA 429/.test(t)) return "Muitas mensagens ao mesmo tempo. Espere um minuto.";
+  if (/recusou/.test(t)) return "A IA não quis responder a essa mensagem.";
+  return "A IA não respondeu agora. Tente de novo em instantes.";
+}
+
+async function chaveAceita(): Promise<boolean | null> {
+  const r = await fetch(`https://api.anthropic.com/v1/models/${MODELO()}`, {
+    headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01" },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  await r?.body?.cancel();
+  return !r || r.status >= 500 || r.status === 429 ? null : r.ok;
+}
+
+export async function tratarAcao(db: SupabaseClient, usuario: string, papel: string, corpo: Qualquer): Promise<Saida> {
+  const empresaId = String(corpo.empresa_id);
+  const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle();
+  if (!empresa) return falha(404, "empresa", "Empresa não encontrada.");
+
+  switch (corpo.acao) {
+    case "situacao": {
+      const { data: uso } = await db.from("robo_uso").select("dia, respostas, tokens_entrada, tokens_saida")
+        .eq("empresa_id", empresaId).order("dia", { ascending: false }).limit(31);
+      return ok({
+        chave: iaDisponivel(),
+        chave_aceita: iaDisponivel() ? await chaveAceita() : null,
+        audio: !!(Deno.env.get("GROQ_API_KEY") || Deno.env.get("OPENAI_API_KEY")),
+        modelo: MODELO(),
+        uso: uso ?? [],
+        avisos_chave: await chavePublica(db),
+      });
+    }
+    case "simular": {
+      if (!iaDisponivel()) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
+      const mensagens = Array.isArray(corpo.mensagens) ? corpo.mensagens.slice(-30) : [];
+      const turnos: Turno[] = mensagens
+        .filter((m: Qualquer) => typeof m?.texto === "string" && m.texto.trim())
+        .map((m: Qualquer) => ({
+          role: m.de === "robo" ? "assistant" : "user",
+          content: [{ type: "text", text: m.texto.slice(0, 2000) }],
+        }));
+      if (turnos.at(-1)?.role !== "user") return falha(400, "mensagem", "Escreva uma mensagem.");
+      // Testa com o que está na tela, mesmo antes de salvar
+      const ia = { ...(empresa.config?.ia ?? {}), ...(corpo.ia && typeof corpo.ia === "object" ? corpo.ia : {}) };
+      const c = { db, empresa: { ...empresa, config: { ...(empresa.config ?? {}), ia } }, simular: true };
+      if (await passouDoLimite(c)) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
+      try {
+        const r = await atender(c, turnos);
+        return ok({ textos: r.textos, acoes: r.acoes, transferir: r.transferir });
+      } catch (e) {
+        console.error("simular", e);
+        return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
+      }
+    }
+    case "salvar": {
+      if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode mudar o robô.");
+      const n = corpo.ia ?? {};
+      const ia = {
+        ativo: n.ativo !== false,
+        nome: String(n.nome ?? "").trim().slice(0, 30) || "LIA",
+        corretor: String(n.corretor ?? "").trim().slice(0, 60) || "Rodrigo Amaral",
+        conhecimento: String(n.conhecimento ?? "").trim().slice(0, 6000),
+        limite_diario: Math.min(2000, Math.max(10, Math.round(Number(n.limite_diario)) || 300)),
+      };
+      const { error } = await db.from("empresas").update({ config: { ...(empresa.config ?? {}), ia } }).eq("id", empresaId);
+      return error ? falha(500, "banco", "Não consegui salvar.") : ok({ ia });
+    }
+    case "aviso_ligar": {
+      const s = corpo.aparelho ?? {};
+      const valido = typeof s.endpoint === "string" && s.endpoint.length < 1000 && enderecoValido(s.endpoint) &&
+        /^[\w-]{80,100}$/.test(s.keys?.p256dh ?? "") && /^[\w-]{16,40}$/.test(s.keys?.auth ?? "");
+      if (!valido) return falha(400, "aparelho", "Este navegador não informou um endereço de aviso válido.");
+      const { error } = await db.from("avisos_aparelhos").upsert({
+        endpoint: s.endpoint,
+        empresa_id: empresaId,
+        user_id: usuario,
+        p256dh: s.keys.p256dh,
+        auth: s.keys.auth,
+      }, { onConflict: "endpoint" });
+      return error ? falha(500, "banco", "Não consegui ligar os avisos.") : ok({ ok: true });
+    }
+    case "aviso_desligar": {
+      await db.from("avisos_aparelhos").delete().eq("endpoint", String(corpo.endpoint ?? "")).eq("user_id", usuario);
+      return ok({ ok: true });
+    }
+    case "aviso_testar":
+      return ok({
+        enviados: await avisar(db, empresaId, { titulo: "Avisos ligados ✅", texto: "É assim que você será chamado quando um cliente precisar." }),
+      });
+  }
+  return falha(400, "acao", "Ação desconhecida.");
+}
