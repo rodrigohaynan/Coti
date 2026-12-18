@@ -1,0 +1,194 @@
+// =====================================================================
+// Instagram Direct pela API com login do Instagram.
+// Lê as conversas pela Conversations API, sem depender do webhook (que a
+// Meta só entrega com o app publicado). Na base, contato e mensagem do
+// Instagram levam o prefixo "ig:" para não se misturar com telefones.
+// =====================================================================
+import { ErroWhatsApp, type MensagemRecebida, tokenRecusado } from "./whatsapp.ts";
+
+// deno-lint-ignore no-explicit-any
+type Qualquer = any;
+const BASE = () => Deno.env.get("IG_GRAPH_BASE") ?? "https://graph.instagram.com";
+const VERSAO = Deno.env.get("IG_GRAPH_VERSION") ?? "v24.0";
+
+export const ehInstagram = (id: string | null | undefined) => !!id?.startsWith("ig:");
+const semPrefixo = (id: string) => id.replace(/^ig:/, "");
+
+async function ig(caminho: string, token: string, corpo?: unknown): Promise<Qualquer> {
+  const r = await fetch(`${BASE()}/${VERSAO}/${caminho}`, {
+    method: corpo ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${token}`, ...(corpo ? { "Content-Type": "application/json" } : {}) },
+    ...(corpo ? { body: JSON.stringify(corpo) } : {}),
+    signal: AbortSignal.timeout(20000),
+  });
+  const dados = await r.json().catch(() => ({}));
+  if (r.ok) return dados;
+  const e = dados?.error ?? {};
+  const texto = e.error_user_msg ?? e.message ?? `Erro HTTP ${r.status}`;
+  const erro = new ErroWhatsApp(texto, e.code ?? (r.status === 401 ? 190 : undefined), dados);
+  if (tokenRecusado(erro)) erro.message = `O Instagram recusou o acesso. Troque o token. (${erro.codigo}: ${texto})`;
+  throw erro;
+}
+
+// ---------------------------------------------------------------------
+// Envio
+// ---------------------------------------------------------------------
+/** O Direct aceita até 1000 bytes por mensagem e não tem negrito. */
+export function partes(texto: string, limite = 1000): string[] {
+  const bytes = (s: string) => new TextEncoder().encode(s).length;
+  const saida: string[] = [];
+  let atual = "";
+  const pedacos = texto.replace(/\*([^*\n]+)\*/g, "$1").trim().split(/(?<=\n)|(?<= )/);
+  for (let p of pedacos) {
+    if (bytes(atual + p) > limite && atual) {
+      saida.push(atual.trim());
+      atual = "";
+    }
+    while (bytes(p) > limite) {
+      const corte = [...p].slice(0, Math.floor(limite / 4)).join("");
+      saida.push(corte);
+      p = p.slice(corte.length);
+    }
+    atual += p;
+  }
+  if (atual.trim()) saida.push(atual.trim());
+  return saida.filter(Boolean);
+}
+
+/** Recebe o mesmo payload do WhatsApp e envia no formato do Instagram. */
+export async function enviarInstagram(contaId: string, token: string, payload: Qualquer): Promise<string> {
+  const recipient = { id: semPrefixo(payload.to) };
+  const mandar = async (message: unknown) => (await ig(`${contaId}/messages`, token, { recipient, message })).message_id;
+  let texto = payload.text?.body ?? payload.image?.caption ?? "";
+  if (payload.type === "interactive") {
+    const a = payload.interactive.action;
+    const opcoes: string[] = a.buttons?.map((b: Qualquer) => b.reply.title) ??
+      a.sections?.flatMap((s: Qualquer) => s.rows.map((r: Qualquer) => r.title)) ?? [];
+    texto = `${payload.interactive.body.text}\n${opcoes.map((o, i) => `${i + 1}. ${o}`).join("\n")}`;
+  } else if (!["text", "image"].includes(payload.type)) {
+    throw new ErroWhatsApp("O Instagram não aceita esse tipo de mensagem.");
+  }
+  let id = "";
+  if (payload.type === "image") {
+    id = await mandar({ attachments: { type: "image", payload: { url: payload.image.link } } });
+  }
+  for (const t of partes(texto)) id = await mandar({ text: t });
+  return `ig:${id}`;
+}
+
+/** Só baixa arquivos dos servidores da Meta. */
+export function arquivoDaMeta(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && /\.(cdninstagram\.com|fbcdn\.net|fbsbx\.com)$/.test("." + u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Conta e token
+// ---------------------------------------------------------------------
+export interface Conta {
+  id: string; // id da conta profissional, usado nas mensagens
+  idApp: string;
+  usuario: string;
+  nome: string;
+}
+export async function contaDoToken(token: string): Promise<Conta> {
+  const c = await ig("me?fields=id,user_id,username,name", token);
+  return { id: String(c.user_id ?? c.id), idApp: String(c.id), usuario: c.username ?? "", nome: c.name ?? c.username ?? "" };
+}
+export const testarConversas = (token: string) => ig("me/conversations?platform=instagram&limit=1", token);
+/** Renova o token de 60 dias. Devolve null se ainda não dá para renovar. */
+export async function renovarToken(token: string): Promise<string | null> {
+  const r = await fetch(`${BASE()}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`, {
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => null);
+  return (r?.ok && (await r.json().catch(() => null))?.access_token) || null;
+}
+export async function perfil(igsid: string, token: string): Promise<{ nome: string; usuario: string } | null> {
+  const p = await ig(`${semPrefixo(igsid)}?fields=name,username`, token).catch(() => null);
+  return p ? { nome: p.name || (p.username ? "@" + p.username : ""), usuario: p.username ?? "" } : null;
+}
+
+// ---------------------------------------------------------------------
+// Leitura
+// ---------------------------------------------------------------------
+export interface MensagemIG {
+  id: string;
+  quando: number; // ms
+  minha: boolean; // enviada pela conta (robô, CRM ou aplicativo)
+  outro: { id: string; usuario: string };
+  texto: string;
+  formato: string;
+  arquivo?: string;
+}
+function anexo(m: Qualquer): { formato: string; arquivo?: string } {
+  const a = m.attachments?.data?.[0];
+  if (a?.image_data?.url) return { formato: "image", arquivo: a.image_data.url };
+  if (a?.video_data?.url) return { formato: "video", arquivo: a.video_data.url };
+  if (a?.file_url) {
+    const audio = /audio/i.test(`${a.mime_type ?? ""} ${a.name ?? ""}`) || /\.(m4a|aac|ogg|mp3|mp4|wav)(\?|$)/i.test(a.file_url);
+    return { formato: audio ? "audio" : "document", arquivo: a.file_url };
+  }
+  return { formato: m.message ? "text" : "arquivo" };
+}
+export function lerMensagem(m: Qualquer, conta: Conta): MensagemIG | null {
+  const meu = (p: Qualquer) =>
+    !!p && ([conta.id, conta.idApp].includes(String(p.id)) || (!!conta.usuario && p.username === conta.usuario));
+  const minha = meu(m.from);
+  const outro = minha ? (m.to?.data ?? []).find((p: Qualquer) => !meu(p)) : m.from;
+  const quando = Date.parse(String(m.created_time ?? "").replace(/\+0000$/, "Z"));
+  if (!m.id || !outro?.id || !quando) return null;
+  return {
+    id: `ig:${m.id}`,
+    quando,
+    minha,
+    outro: { id: `ig:${outro.id}`, usuario: outro.username ?? "" },
+    texto: m.message ?? "",
+    ...anexo(m),
+  };
+}
+/** Conversas mexidas desde a última leitura, cada uma com as mensagens em ordem. */
+export async function conversasRecentes(token: string, desde: number, conta: Conta): Promise<MensagemIG[][]> {
+  const { data } = await ig("me/conversations?platform=instagram&fields=id,updated_time&limit=25", token);
+  const mexidas = (data ?? []).filter((c: Qualquer) =>
+    !c.updated_time || Date.parse(String(c.updated_time).replace(/\+0000$/, "Z")) >= desde
+  ).slice(0, 12);
+  const saida: MensagemIG[][] = [];
+  for (const c of mexidas) {
+    const campos = "id,created_time,from,to,message";
+    let lista: Qualquer[];
+    try {
+      lista = (await ig(`${c.id}?fields=messages{${campos},attachments}`, token)).messages?.data ?? [];
+    } catch (e) {
+      if (tokenRecusado(e) || !(e instanceof ErroWhatsApp) || e.codigo !== 100) throw e;
+      // Forma mínima descrita na documentação: uma consulta por mensagem
+      const ids = ((await ig(`${c.id}?fields=messages`, token)).messages?.data ?? []).slice(0, 8);
+      lista = [];
+      for (const m of ids) {
+        const uma = await ig(`${m.id}?fields=${campos}`, token).catch(() => null);
+        if (uma) lista.push(uma);
+      }
+    }
+    saida.push(lista.map((m) => lerMensagem(m, conta)).filter((m) => !!m).sort((a, b) => a.quando - b.quando));
+  }
+  return saida;
+}
+
+export function comoRecebida(m: MensagemIG, contaId: string, nome?: string): MensagemRecebida {
+  const texto = m.texto || (m.formato === "arquivo" ? "[enviou um arquivo ou uma publicação]" : undefined);
+  return {
+    tipo: "mensagem",
+    phone_number_id: contaId,
+    wa_id: m.outro.id,
+    nome,
+    wa_message_id: m.id,
+    timestamp: m.quando / 1000,
+    formato: m.formato === "arquivo" ? "text" : m.formato,
+    texto,
+    midia_id: m.arquivo,
+    bruto: { id: m.id },
+  };
+}

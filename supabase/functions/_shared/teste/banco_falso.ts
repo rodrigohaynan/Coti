@@ -199,6 +199,8 @@ class Consulta {
     const chaves = UNICOS[this.tabela] ?? [];
     return this.db.linhas(this.tabela).find((r) =>
       (d.id && r.id === d.id) ||
+      // índice conversas_aberta_unica
+      (this.tabela === "conversas" && r.status !== "encerrada" && r.contato_id === d.contato_id && r.canal_id === d.canal_id) ||
       chaves.some((cols) => cols.every((c) => d[c] != null && r[c] === d[c]))
     );
   }

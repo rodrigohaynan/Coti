@@ -121,3 +121,24 @@ Código: `_shared/agente.ts` (regras e ferramentas), `_shared/conversa_ia.ts` (W
 
 A chave é paga por você, então só vale para empresas listadas em `ia_empresas`:
 `insert into ia_empresas values ('<id da empresa>');`
+
+## Instagram Direct
+
+As mensagens são lidas pela Conversations API a cada 30 segundos (`instagram-sincronizar`, chamada pelo
+`pg_cron`), porque a Meta só entrega webhooks com o app publicado. O token é colado no CRM (Integrações) e
+renovado sozinho. Só entram mensagens posteriores à conexão; quem já conversava antes fica com o corretor.
+Se a resposta sai pelo aplicativo do Instagram, o robô deixa a conversa. Código: `_shared/instagram.ts`.
+
+O agendamento é criado uma vez no SQL Editor (a chave fica em `instagram_agendador`):
+
+```sql
+insert into instagram_agendador (chave) values (encode(extensions.gen_random_bytes(32), 'hex'));
+select cron.schedule('instagram', '30 seconds', $$
+  select net.http_post(
+    url := 'https://<projeto>.supabase.co/functions/v1/instagram-sincronizar',
+    headers := jsonb_build_object('x-chave', (select chave from public.instagram_agendador)),
+    body := '{}'::jsonb)
+  where exists (select 1 from public.canais_whatsapp where tipo = 'instagram' and ativo) $$);
+select cron.schedule('limpar-agendador', '17 4 * * *',
+  $$ delete from cron.job_run_details where end_time < now() - interval '2 days' $$);
+```

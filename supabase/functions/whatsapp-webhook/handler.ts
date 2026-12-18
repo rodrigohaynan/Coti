@@ -24,6 +24,7 @@ import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
 import { iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
+import { ehInstagram } from "../_shared/instagram.ts";
 
 export async function tratarRequisicao(req: Request, db: SupabaseClient): Promise<Response> {
   const VERIFY_TOKEN = Deno.env.get("WA_VERIFY_TOKEN") ?? "";
@@ -77,7 +78,8 @@ export async function tratarRequisicao(req: Request, db: SupabaseClient): Promis
 }
 
 // ---------------------------------------------------------------------
-async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
+export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida, statusInicial = "bot") {
+  const instagram = ehInstagram(ev.wa_id);
   // 1) Canal e empresa
   const { data: canal } = await db
     .from("canais_whatsapp")
@@ -104,7 +106,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
   }
 
   // 3) Conversa aberta (ou nova)
-  const conversa = await conversaAberta(db, canal.empresa_id, contato.id, canal.id);
+  const conversa = await conversaAberta(db, canal.empresa_id, contato.id, canal.id, statusInicial);
 
   // 4) Grava a mensagem (ignora reentregas da Meta)
   const quando = new Date(ev.timestamp * 1000).toISOString();
@@ -138,7 +140,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
       const { data: ficha } = await db.from("crm_clientes")
         .select("id, nome").eq("empresa_id", canal.empresa_id).eq("contato_id", contato.id).maybeSingle();
       await avisar(db, canal.empresa_id, {
-        titulo: `💬 ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
+        titulo: `${instagram ? "📸" : "💬"} ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
         texto: resumoMensagem(ev),
         cliente: ficha?.id,
       });
@@ -164,7 +166,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
         avisouToken = true;
         await avisar(db, canal.empresa_id, {
           titulo: `⚠️ ${contato.nome ?? "Um cliente"} ficou sem resposta`,
-          texto: "A Meta recusou o acesso do número. Troque o token no CRM, em Robô do WhatsApp.",
+          texto: `A Meta recusou o acesso ${instagram ? "do Instagram" : "do número"}. Troque o token no CRM, em ${instagram ? "Integrações" : "Robô do WhatsApp"}.`,
         });
       }
     }
@@ -262,7 +264,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
         empresa_id: canal.empresa_id,
         contato_id: contato.id,
         conversa_id: conversa.id,
-        origem: ev.referral ? "anuncio" : "whatsapp",
+        origem: ev.referral ? "anuncio" : instagram ? "instagram" : "whatsapp",
         dados,
       });
     } else if (ef.tipo === "etiquetar") {
@@ -278,7 +280,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
 }
 
 // deno-lint-ignore no-explicit-any
-async function conversaAberta(db: SupabaseClient, empresaId: string, contatoId: string, canalId: string): Promise<any> {
+async function conversaAberta(db: SupabaseClient, empresaId: string, contatoId: string, canalId: string, status: string): Promise<any> {
   const buscar = () =>
     db.from("conversas").select("*")
       .eq("contato_id", contatoId).eq("canal_id", canalId).neq("status", "encerrada")
@@ -288,7 +290,7 @@ async function conversaAberta(db: SupabaseClient, empresaId: string, contatoId: 
   if (data) return data;
 
   const { data: nova, error } = await db.from("conversas")
-    .insert({ empresa_id: empresaId, contato_id: contatoId, canal_id: canalId, status: "bot" })
+    .insert({ empresa_id: empresaId, contato_id: contatoId, canal_id: canalId, status })
     .select("*").single();
   if (!error) return nova;
 

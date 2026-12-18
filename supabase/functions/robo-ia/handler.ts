@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
+import { contaDoToken, testarConversas } from "../_shared/instagram.ts";
 import { dadosDoNumero, tokenRecusado } from "../_shared/whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -31,7 +32,7 @@ async function chaveAceita(): Promise<boolean | null> {
 /** Confere na Meta se o token do número ainda vale. null = não deu para saber. */
 async function numeroAceito(db: SupabaseClient, empresaId: string): Promise<{ ok: boolean | null; motivo?: string } | null> {
   const { data: canais } = await db.from("canais_whatsapp").select("id, phone_number_id")
-    .eq("empresa_id", empresaId).eq("ativo", true).limit(1);
+    .eq("empresa_id", empresaId).eq("tipo", "whatsapp").eq("ativo", true).limit(1);
   const canal = canais?.[0];
   if (!canal) return null;
   const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", canal.id).maybeSingle();
@@ -98,10 +99,65 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         nome: String(n.nome ?? "").trim().slice(0, 30) || "LIA",
         corretor: String(n.corretor ?? "").trim().slice(0, 60) || "Rodrigo Amaral",
         conhecimento: String(n.conhecimento ?? "").trim().slice(0, 6000),
+        instagram: n.instagram === true, // responde também no Direct
         limite_diario: Math.min(2000, Math.max(10, Math.round(Number(n.limite_diario)) || 300)),
       };
       const { error } = await db.from("empresas").update({ config: { ...(empresa.config ?? {}), ia } }).eq("id", empresaId);
       return error ? falha(500, "banco", "Não consegui salvar.") : ok({ ia });
+    }
+    case "instagram_conectar": {
+      if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode conectar o Instagram.");
+      const token = String(corpo.token ?? "").trim();
+      if (!/^[\w.-]{40,1000}$/.test(token)) return falha(400, "token", "Esse token não parece completo. Copie de novo na Meta.");
+      let conta;
+      try {
+        conta = await contaDoToken(token);
+      } catch (e) {
+        console.error("Instagram", e);
+        return falha(400, "token", "O Instagram não aceitou esse token. Gere outro no painel da Meta e cole aqui.");
+      }
+      try {
+        await testarConversas(token);
+      } catch (e) {
+        console.error("Instagram", e);
+        return falha(
+          400,
+          "mensagens",
+          `O token vale para @${conta.usuario}, mas não deixa ler as mensagens. No Instagram, ligue "Permitir acesso às mensagens" e, na Meta, inclua a permissão instagram_business_manage_messages. (${(e as Error).message})`,
+        );
+      }
+      const { data: existente } = await db.from("canais_whatsapp").select("id, empresa_id").eq("phone_number_id", conta.id).maybeSingle();
+      if (existente && existente.empresa_id !== empresaId) return falha(409, "outra", "Esse Instagram já está ligado a outra empresa.");
+      const agora = new Date().toISOString();
+      const { data: canal, error } = await db.from("canais_whatsapp").upsert({
+        ...(existente ? { id: existente.id } : {}),
+        empresa_id: empresaId,
+        tipo: "instagram",
+        phone_number_id: conta.id,
+        waba_id: conta.idApp,
+        numero_exibicao: "@" + conta.usuario,
+        nome: conta.nome,
+        // Só o que chegar daqui para a frente: nada de responder conversa antiga
+        conectado_em: agora,
+        sincronizado_em: agora,
+        erro: null,
+        ativo: false,
+      }, { onConflict: "phone_number_id" }).select("id").single();
+      if (error) return falha(500, "banco", "Não consegui salvar a conexão.");
+      const { error: erroSegredo } = await db.from("canais_segredos")
+        .upsert({ canal_id: canal.id, access_token: token, atualizado_em: agora }, { onConflict: "canal_id" });
+      if (erroSegredo) return falha(500, "banco", "Não consegui salvar a conexão.");
+      await db.from("canais_whatsapp").update({ ativo: true }).eq("id", canal.id);
+      return ok({ usuario: conta.usuario });
+    }
+    case "instagram_desconectar": {
+      if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode desconectar o Instagram.");
+      const { data: canais } = await db.from("canais_whatsapp").select("id").eq("empresa_id", empresaId).eq("tipo", "instagram");
+      for (const c of canais ?? []) {
+        await db.from("canais_whatsapp").update({ ativo: false }).eq("id", c.id);
+        await db.from("canais_segredos").delete().eq("canal_id", c.id);
+      }
+      return ok({ ok: true });
     }
     case "aviso_ligar": {
       const s = corpo.aparelho ?? {};

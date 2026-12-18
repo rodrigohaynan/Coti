@@ -70,7 +70,7 @@ async function preparar(segmento = "imobiliario") {
   enviados = [], pedidos = [], avisos = [], roteiro = [], demora = 0;
   db.linhas("empresas").push({ id: "emp", nome: "Rodrigo Amaral Imóveis", segmento, config: {} });
   db.linhas("ia_empresas").push({ empresa_id: "emp" });
-  db.linhas("canais_whatsapp").push({ id: "canal", empresa_id: "emp", phone_number_id: "PNID", ativo: true });
+  db.linhas("canais_whatsapp").push({ id: "canal", tipo: "whatsapp", empresa_id: "emp", phone_number_id: "PNID", ativo: true });
   db.linhas("canais_segredos").push({ canal_id: "canal", access_token: "tok" });
   db.linhas("imoveis").push(
     { id: "im12", empresa_id: "emp", codigo: "12", titulo: "Casa no Tiradentes", finalidade: "venda", tipo: "Casa", bairro: "Tiradentes", cidade: "Campo Grande", valor: 450000, quartos: 3, foto_url: "https://f/1.jpg", ativo: true, crm: { photos: ["https://f/1.jpg", "https://f/2.jpg"], baths: 2 } },

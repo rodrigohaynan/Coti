@@ -3,6 +3,7 @@
 // As funções de montagem/leitura são puras e testadas.
 // =====================================================================
 import type { Opcao, Saida } from "./motor.ts";
+import { arquivoDaMeta, ehInstagram, enviarInstagram } from "./instagram.ts";
 
 export const GRAPH_VERSION = Deno.env.get("WA_GRAPH_VERSION") ?? "v24.0";
 // WA_GRAPH_BASE permite apontar para um simulador em testes
@@ -276,6 +277,7 @@ export function outroFormatoBR(numero: string): string | null {
 
 /** Envia e devolve o wamid gerado pela Meta. */
 export async function enviar(phoneNumberId: string, token: string, payload: Record<string, unknown>): Promise<string> {
+  if (ehInstagram(payload.to as string)) return await enviarInstagram(phoneNumberId, token, payload);
   const mandar = async (p: Record<string, unknown>) =>
     (await graph(`${phoneNumberId}/messages`, token, { method: "POST", body: JSON.stringify(p) }))?.messages?.[0]?.id;
   try {
@@ -289,6 +291,7 @@ export async function enviar(phoneNumberId: string, token: string, payload: Reco
 
 /** Marca como lida e, se pedido, mostra "digitando…" (some ao enviar ou após 25s). */
 export async function marcarComoLida(phoneNumberId: string, token: string, waMessageId: string, digitando = false) {
+  if (ehInstagram(waMessageId)) return;
   await graph(`${phoneNumberId}/messages`, token, {
     method: "POST",
     body: JSON.stringify({
@@ -338,6 +341,7 @@ export async function assinarWebhookDaWaba(wabaId: string, token: string) {
 
 /** Busca a URL temporária de uma mídia recebida e baixa o arquivo. */
 export async function baixarMidia(midiaId: string, token: string): Promise<Response> {
+  if (arquivoDaMeta(midiaId)) return await fetch(midiaId, { redirect: "error" }); // Instagram: já vem o endereço
   const info = await graph(midiaId, token);
   return await fetch(info.url, { headers: { Authorization: `Bearer ${token}` } });
 }

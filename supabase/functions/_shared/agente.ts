@@ -6,6 +6,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "./avisos.ts";
 import { fichaDoImovel, formatarValor, type Imovel, semPrecoAntigo } from "./imoveis.ts";
+import { ehInstagram } from "./instagram.ts";
 import { cpfValido, normalizar } from "./motor.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -107,7 +108,9 @@ const MEMORIA = () => ({
   asked: [], presented: [], slots: [], propertyId: "",
 });
 const ETAPAS = ["Novo contato", "Qualificado", "Imóveis apresentados", "Visita agendada", "Proposta", "Fechado"];
+const noInstagram = (c: Contexto) => ehInstagram(c.contato?.wa_id);
 const chaveFone = (v: string) => {
+  if (ehInstagram(v)) return "";
   let d = String(v ?? "").replace(/\D/g, "");
   if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
   return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : "";
@@ -115,7 +118,7 @@ const chaveFone = (v: string) => {
 async function ficha(c: Contexto): Promise<Qualquer | null> {
   if (!c.contato) return null;
   const buscar = () =>
-    c.db.from("crm_clientes").select("id, nome, etapa, dados")
+    c.db.from("crm_clientes").select("id, nome, telefone, etapa, dados")
       .eq("empresa_id", c.empresa.id).eq("contato_id", c.contato!.id).maybeSingle();
   const { data, error } = await buscar();
   if (data || error) return data ?? null;
@@ -127,14 +130,15 @@ async function ficha(c: Contexto): Promise<Qualquer | null> {
   if (igual) await c.db.from("crm_clientes").update({ contato_id: c.contato.id }).eq("id", igual.id);
   else {
     const d = c.contato.wa_id;
-    const fone = d.startsWith("55") ? `(${d.slice(2, 4)}) ${d.slice(4, -4)}-${d.slice(-4)}` : "+" + d;
+    const insta = noInstagram(c);
+    const fone = insta ? "" : d.startsWith("55") ? `(${d.slice(2, 4)}) ${d.slice(4, -4)}-${d.slice(-4)}` : "+" + d;
     await c.db.from("crm_clientes").insert({
       empresa_id: c.empresa.id,
       contato_id: c.contato.id,
-      nome: c.contato.nome || fone,
-      telefone: fone,
+      nome: c.contato.nome || fone || "Cliente do Instagram",
+      telefone: fone || null,
       etapa: ETAPAS[0],
-      dados: { channel: "whatsapp" },
+      dados: { channel: insta ? "instagram" : "whatsapp" },
     });
   }
   return (await buscar()).data ?? null;
@@ -146,7 +150,7 @@ async function mudarFicha(c: Contexto, mudar: (dados: Qualquer, f: Qualquer) => 
   dados.memory = { ...MEMORIA(), ...(dados.memory ?? {}) };
   mudar(dados, f);
   const avanca = etapa && ETAPAS.indexOf(f.etapa) >= 0 && ETAPAS.indexOf(etapa) > ETAPAS.indexOf(f.etapa);
-  await c.db.from("crm_clientes").update({ dados, nome: f.nome, ...(avanca ? { etapa } : {}) }).eq("id", f.id);
+  await c.db.from("crm_clientes").update({ dados, nome: f.nome, telefone: f.telefone ?? null, ...(avanca ? { etapa } : {}) }).eq("id", f.id);
   return f;
 }
 async function somarAoLead(c: Contexto, novos: Record<string, string>) {
@@ -159,7 +163,7 @@ async function somarAoLead(c: Contexto, novos: Record<string, string>) {
       empresa_id: c.empresa.id,
       contato_id: c.contato.id,
       conversa_id: c.conversaId,
-      origem: "whatsapp",
+      origem: noInstagram(c) ? "instagram" : "whatsapp",
       dados: novos,
     });
   }
@@ -215,6 +219,7 @@ export const FERRAMENTAS = [
       "Anota o que o cliente contou sobre a busca dele. Chame assim que souber algo novo, sem comentar com o cliente. Só o que ele disse, nunca suposições.",
     input_schema: objeto({
       nome: texto("Nome do cliente"),
+      telefone: texto("WhatsApp do cliente com DDD, se ele informou"),
       objetivo: texto("O que ele quer", { enum: ["Comprar", "Vender", "Locação anual", "Temporada", "Administração"] }),
       tipo: texto("Tipo do imóvel", { enum: TIPOS }),
       cidade: texto("Cidade"),
@@ -397,6 +402,8 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
       await mudarFicha(c, (d, f) => {
         const m = d.memory;
         if (e.nome) f.nome = String(e.nome).slice(0, 100);
+        const fone = String(e.telefone ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+        if (/^\d{10,11}$/.test(fone) && !f.telefone) f.telefone = `(${fone.slice(0, 2)}) ${fone.slice(2, -4)}-${fone.slice(-4)}`;
         if (e.objetivo) d.intent = e.objetivo;
         if (e.cidade) d.city = e.cidade;
         if (e.quartos) d.beds = e.quartos;
@@ -465,11 +472,16 @@ export async function passarAoCorretor(c: Contexto, resumo: string, motivo: stri
 // ---------------------------------------------------------------------
 // Instruções
 // ---------------------------------------------------------------------
-export function instrucoes(empresa: Contexto["empresa"]): string {
+export function instrucoes(empresa: Contexto["empresa"], instagram = false): string {
   const ia = empresa.config?.ia ?? {};
   const corretor = ia.corretor || "Rodrigo Amaral";
   const primeiro = corretor.split(" ")[0];
-  return `Você é ${ia.nome || "LIA"}, assistente virtual de ${corretor}, corretor de imóveis. Você atende clientes no WhatsApp.
+  const formato = instagram
+    ? `- Escreva sem negrito, títulos nem tabelas.
+- Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada.
+- Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
+    : "- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.";
+  return `Você é ${ia.nome || "LIA"}, assistente virtual de ${corretor}, corretor de imóveis. Você atende clientes no ${instagram ? "Direct do Instagram" : "WhatsApp"}.
 
 # Como conversar
 - Escreva como uma pessoa atenciosa no WhatsApp: natural, direta e curta. Em geral 1 ou 2 frases, no máximo 3.
@@ -479,7 +491,7 @@ export function instrucoes(empresa: Contexto["empresa"]): string {
 - Use o que já foi dito. Não repita pergunta já respondida nem cumprimente de novo.
 - No primeiro contato, apresente-se em poucas palavras como assistente virtual do ${primeiro}. Se perguntarem se você é robô ou pessoa, diga a verdade.
 - Adapte-se ao jeito do cliente. No máximo um emoji por mensagem, e nenhum se ele estiver chateado.
-- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.
+${formato}
 - Responda no idioma do cliente.
 
 # O que você faz
@@ -510,11 +522,11 @@ async function situacao(c: Contexto): Promise<string> {
   const t = agora(agenda.zone);
   const f = await ficha(c);
   const linhas = [`Agora: ${porExtenso(t.dia)} (${t.dia}), ${t.hora}.`];
-  if (c.contato?.nome) linhas.push(`Nome no WhatsApp: ${c.contato.nome}`);
+  if (c.contato?.nome) linhas.push(`Nome no perfil: ${c.contato.nome}`);
   if (f) {
     const d = f.dados ?? {}, m = d.memory ?? {};
     const sabe = semNulos({
-      nome: f.nome, objetivo: d.intent === "Indefinido" ? null : d.intent, orcamento: d.budget || null, cidade: d.city,
+      nome: f.nome, telefone: f.telefone, objetivo: d.intent === "Indefinido" ? null : d.intent, orcamento: d.budget || null, cidade: d.city,
       quartos: d.beds || null, tipo: m.type, bairro: m.neighborhood, finalidade: m.purpose, pagamento: m.payment,
       entrada: m.entry || null, preferencias: m.preferences,
     });
@@ -580,7 +592,7 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
   const messages: Qualquer[] = arrumarTurnos(turnos);
   if (!messages.length) return r;
   const system = [
-    { type: "text", text: instrucoes(c.empresa), cache_control: { type: "ephemeral" } },
+    { type: "text", text: instrucoes(c.empresa, noInstagram(c)), cache_control: { type: "ephemeral" } },
     { type: "text", text: await situacao(c) },
   ];
   let entrada = 0, saida = 0, final = "";
@@ -650,7 +662,7 @@ export async function transcrever(audio: Uint8Array, mime: string): Promise<stri
   const groq = Deno.env.get("GROQ_API_KEY"), openai = Deno.env.get("OPENAI_API_KEY");
   if (!groq && !openai) return null;
   const f = new FormData();
-  f.set("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), "audio.ogg");
+  f.set("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), `audio.${/mp4|m4a|aac/.test(mime) ? "m4a" : /mpeg|mp3/.test(mime) ? "mp3" : /wav/.test(mime) ? "wav" : "ogg"}`);
   f.set("model", groq ? "whisper-large-v3-turbo" : "whisper-1");
   f.set("language", "pt");
   const r = await fetch(

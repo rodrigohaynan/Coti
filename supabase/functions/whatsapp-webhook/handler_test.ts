@@ -24,7 +24,7 @@ globalThis.fetch = ((url: string, init?: RequestInit) => {
 // ---- Dados iniciais ----
 const db = new BancoFalso();
 db.linhas("empresas").push({ id: "emp", nome: "Rodrigo Amaral Imóveis", segmento: "imobiliario", config: {} });
-db.linhas("canais_whatsapp").push({ id: "canal", empresa_id: "emp", phone_number_id: "PNID", waba_id: "W", ativo: true });
+db.linhas("canais_whatsapp").push({ id: "canal", tipo: "whatsapp", empresa_id: "emp", phone_number_id: "PNID", waba_id: "W", ativo: true });
 db.linhas("canais_segredos").push({ canal_id: "canal", access_token: "tok" });
 db.linhas("imoveis").push({
   id: "im12", empresa_id: "emp", codigo: "12", titulo: "Casa no Tiradentes", finalidade: "venda",

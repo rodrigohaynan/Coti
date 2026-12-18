@@ -188,7 +188,7 @@ async function trocarEmpresa(id) {
   ]);
   st.respostas = resp.data ?? [];
   st.imoveis = imov.data ?? [];
-  st.canais = can.data ?? [];
+  st.canais = (can.data ?? []).filter((c) => c.tipo !== "instagram");
   st.filtro = st.conversas.some((c) => c.status === "aguardando") ? "aguardando" : "todas";
   assinarTempoReal();
   desenhar();
