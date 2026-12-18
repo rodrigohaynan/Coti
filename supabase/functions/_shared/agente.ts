@@ -36,6 +36,11 @@ export interface Resposta {
 
 export const MODELO = () => Deno.env.get("IA_MODELO") || "claude-haiku-5-5";
 export const iaDisponivel = () => !!Deno.env.get("ANTHROPIC_API_KEY");
+/** A chave é de quem opera o sistema: só vale para as empresas liberadas em ia_empresas. */
+export async function iaLiberada(db: SupabaseClient, empresaId: string): Promise<boolean> {
+  const { data } = await db.from("ia_empresas").select("empresa_id").eq("empresa_id", empresaId).maybeSingle();
+  return !!data;
+}
 export const iaLigada = (empresa: Qualquer) =>
   iaDisponivel() && empresa?.segmento === "imobiliario" && empresa?.config?.ia?.ativo !== false;
 

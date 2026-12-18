@@ -67,6 +67,7 @@ async function preparar(segmento = "imobiliario") {
   db = new BancoFalso();
   enviados = [], pedidos = [], avisos = [], roteiro = [], demora = 0;
   db.linhas("empresas").push({ id: "emp", nome: "Rodrigo Amaral Imóveis", segmento, config: {} });
+  db.linhas("ia_empresas").push({ empresa_id: "emp" });
   db.linhas("canais_whatsapp").push({ id: "canal", empresa_id: "emp", phone_number_id: "PNID", ativo: true });
   db.linhas("canais_segredos").push({ canal_id: "canal", access_token: "tok" });
   db.linhas("imoveis").push(
@@ -235,6 +236,12 @@ Deno.test({ name: "sem chave, desligada ou no jurídico, segue o roteiro fixo", 
   db.linhas("empresas")[0].config = { ia: { ativo: false } };
   await chega("oi");
   igual(enviados.at(-1).type, "interactive");
+  await preparar(); // empresa de outra pessoa não gasta a chave
+  db.tabelas.ia_empresas = [];
+  await chega("oi");
+  igual(enviados.at(-1).type, "interactive");
+  const s = await tratarAcao(db as any, "u", "dono", { empresa_id: "emp", acao: "simular", mensagens: [{ de: "cliente", texto: "oi" }] });
+  igual([s.status, pedidos.length], [403, 0]);
   await preparar("juridico");
   await chega("oi");
   assert(enviados.length && !pedidos.length);

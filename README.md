@@ -118,3 +118,6 @@ conversa, segue o roteiro de botões.
 
 Código: `_shared/agente.ts` (regras e ferramentas), `_shared/conversa_ia.ts` (WhatsApp), `_shared/avisos.ts`
 (Web Push) e `robo-ia` (ações do CRM). O roteiro jurídico não usa IA.
+
+A chave é paga por você, então só vale para empresas listadas em `ia_empresas`:
+`insert into ia_empresas values ('<id da empresa>');`

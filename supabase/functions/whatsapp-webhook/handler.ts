@@ -20,7 +20,7 @@ import {
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
 import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
 import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
-import { iaLigada } from "../_shared/agente.ts";
+import { iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
 
@@ -178,7 +178,7 @@ async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida) {
   };
 
   // 5) Atendente com IA. Sem chave, desligada ou com falha, segue o roteiro fixo.
-  if (iaLigada(empresa)) {
+  if (iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id))) {
     await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
     const atendeu = await atenderComIA({
       db,

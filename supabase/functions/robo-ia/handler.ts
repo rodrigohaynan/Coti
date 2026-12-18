@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { atender, ErroIA, iaDisponivel, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -32,13 +32,17 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
   const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle();
   if (!empresa) return falha(404, "empresa", "Empresa não encontrada.");
 
+  const liberada = empresa.segmento === "imobiliario" && (await iaLiberada(db, empresaId));
+  const comChave = liberada && iaDisponivel();
+
   switch (corpo.acao) {
     case "situacao": {
       const { data: uso } = await db.from("robo_uso").select("dia, respostas, tokens_entrada, tokens_saida")
         .eq("empresa_id", empresaId).order("dia", { ascending: false }).limit(31);
       return ok({
-        chave: iaDisponivel(),
-        chave_aceita: iaDisponivel() ? await chaveAceita() : null,
+        liberada,
+        chave: comChave,
+        chave_aceita: comChave ? await chaveAceita() : null,
         audio: !!(Deno.env.get("GROQ_API_KEY") || Deno.env.get("OPENAI_API_KEY")),
         modelo: MODELO(),
         uso: uso ?? [],
@@ -46,7 +50,8 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
       });
     }
     case "simular": {
-      if (!iaDisponivel()) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
+      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
       const mensagens = Array.isArray(corpo.mensagens) ? corpo.mensagens.slice(-30) : [];
       const turnos: Turno[] = mensagens
         .filter((m: Qualquer) => typeof m?.texto === "string" && m.texto.trim())
