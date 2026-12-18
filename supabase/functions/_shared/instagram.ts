@@ -31,6 +31,9 @@ async function ig(caminho: string, token: string, corpo?: unknown): Promise<Qual
   const e = dados?.error ?? {};
   const texto = e.error_user_msg ?? e.message ?? `Erro HTTP ${r.status}`;
   const erro = new ErroWhatsApp(texto, e.code ?? (r.status === 401 ? 190 : undefined), dados);
+  if (erro.codigo === 10 && corpo) {
+    erro.message = `O Instagram não deixou o CRM responder a esta pessoa. Responda pelo aplicativo do Instagram. (${texto})`;
+  }
   if (tokenRecusado(erro)) erro.message = `O Instagram recusou o acesso. Troque o token. (${erro.codigo}: ${texto})`;
   throw erro;
 }
@@ -110,6 +113,9 @@ export async function contasDoToken(token: string): Promise<Conta[]> {
   return [{ id: String(c.user_id ?? c.id), idApp: String(c.id), usuario: c.username ?? "", nome: c.name ?? c.username ?? "" }];
 }
 export const testarConversas = (token: string, contaId: string) => ig(`${contaId}/conversations?platform=instagram&limit=1`, token);
+/** Liga o app às mensagens da conta. Sem isso, a Meta pode não reconhecer a conversa na hora de responder. */
+export const assinar = (token: string, contaId: string) =>
+  ig(`${contaId}/subscribed_apps`, token, { subscribed_fields: ["messages"] });
 /** Renova o token de 60 dias. Devolve null se não precisa ou ainda não dá para renovar. */
 export async function renovarToken(token: string): Promise<string | null> {
   if (!doInstagram(token)) return null;
@@ -161,14 +167,40 @@ export function lerMensagem(m: Qualquer, conta: Conta): MensagemIG | null {
     ...anexo(m),
   };
 }
-/** Conversas mexidas desde a última leitura, cada uma com as mensagens em ordem. */
-export async function conversasRecentes(token: string, desde: number, conta: Conta): Promise<MensagemIG[][]> {
-  const { data } = await ig(`${conta.id}/conversations?platform=instagram&fields=id,updated_time&limit=25`, token);
-  const mexidas = (data ?? []).filter((c: Qualquer) =>
-    !c.updated_time || Date.parse(String(c.updated_time).replace(/\+0000$/, "Z")) >= desde
-  ).slice(0, 12);
-  const saida: MensagemIG[][] = [];
+/**
+ * Conversas mexidas desde a última leitura, cada uma com as mensagens em ordem.
+ * Uma conversa com problema não impede as outras: volta em `falhas`.
+ */
+export async function conversasRecentes(
+  token: string,
+  desde: number,
+  conta: Conta,
+): Promise<{ conversas: MensagemIG[][]; falhas: string[] }> {
+  const mexidas: Qualquer[] = [];
+  let depois = "";
+  for (let pagina = 0; pagina < 4; pagina++) {
+    const r = await ig(`${conta.id}/conversations?platform=instagram&fields=id,updated_time&limit=25${depois}`, token);
+    const novas = (r.data ?? []).filter((c: Qualquer) =>
+      !c.updated_time || Date.parse(String(c.updated_time).replace(/\+0000$/, "Z")) >= desde
+    );
+    mexidas.push(...novas);
+    const cursor = r.paging?.next && r.paging?.cursors?.after;
+    if (!cursor || novas.length < (r.data ?? []).length) break; // as demais são mais antigas
+    depois = `&after=${encodeURIComponent(cursor)}`;
+  }
+  const conversas: MensagemIG[][] = [];
+  const falhas: string[] = [];
   for (const c of mexidas) {
+    try {
+      conversas.push(await lerConversa(c));
+    } catch (e) {
+      if (tokenRecusado(e)) throw e;
+      falhas.push(String((e as Error)?.message ?? e));
+    }
+  }
+  return { conversas, falhas };
+
+  async function lerConversa(c: Qualquer): Promise<MensagemIG[]> {
     const campos = "id,created_time,from,to,message";
     let lista: Qualquer[];
     try {
@@ -183,9 +215,8 @@ export async function conversasRecentes(token: string, desde: number, conta: Con
         if (uma) lista.push(uma);
       }
     }
-    saida.push(lista.map((m) => lerMensagem(m, conta)).filter((m) => !!m).sort((a, b) => a.quando - b.quando));
+    return lista.map((m) => lerMensagem(m, conta)).filter((m) => !!m).sort((a, b) => a.quando - b.quando);
   }
-  return saida;
 }
 
 export function comoRecebida(m: MensagemIG, contaId: string, nome?: string): MensagemRecebida {

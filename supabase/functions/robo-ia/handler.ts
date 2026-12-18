@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
+import { atenderConversa } from "../whatsapp-webhook/handler.ts";
 import { contasDoToken, testarConversas } from "../_shared/instagram.ts";
 import { dadosDoNumero, tokenRecusado } from "../_shared/whatsapp.ts";
 
@@ -136,9 +137,11 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
           `O token vale para @${conta.usuario}, mas não deixa ler as mensagens. No Instagram, ligue "Permitir acesso às mensagens" e, na Meta, inclua a permissão de mensagens (instagram_manage_messages). (${(e as Error).message})`,
         );
       }
-      const { data: existente } = await db.from("canais_whatsapp").select("id, empresa_id").eq("phone_number_id", conta.id).maybeSingle();
+      const { data: existente } = await db.from("canais_whatsapp").select("id, empresa_id, conectado_em, sincronizado_em").eq("phone_number_id", conta.id).maybeSingle();
       if (existente && existente.empresa_id !== empresaId) return falha(409, "outra", "Esse Instagram já está ligado a outra empresa.");
       const agora = new Date().toISOString();
+      // Reconexão em até 7 dias continua de onde parou; senão, começa do zero
+      const continua = existente?.sincronizado_em && Date.now() - Date.parse(existente.sincronizado_em) < 7 * 864e5;
       const { data: canal, error } = await db.from("canais_whatsapp").upsert({
         ...(existente ? { id: existente.id } : {}),
         empresa_id: empresaId,
@@ -148,8 +151,9 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         numero_exibicao: "@" + conta.usuario,
         nome: conta.nome,
         // Só o que chegar daqui para a frente: nada de responder conversa antiga
-        conectado_em: agora,
-        sincronizado_em: agora,
+        conectado_em: continua ? existente.conectado_em : agora,
+        sincronizado_em: continua ? existente.sincronizado_em : agora,
+        assinatura: null,
         erro: null,
         ativo: false,
       }, { onConflict: "phone_number_id" }).select("id").single();
@@ -168,6 +172,47 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         await db.from("canais_segredos").delete().eq("canal_id", c.id);
       }
       return ok({ ok: true });
+    }
+    // "Devolver ao robô": responde na hora se o cliente ficou esperando
+    case "retomar": {
+      const { data: conversa } = await db.from("conversas").select("*")
+        .eq("id", String(corpo.conversa_id ?? "")).eq("empresa_id", empresaId).maybeSingle();
+      if (!conversa) return falha(404, "conversa", "Conversa não encontrada.");
+      if (conversa.status === "encerrada") return falha(409, "encerrada", "Esta conversa já foi encerrada.");
+      await db.from("conversas").update({ status: "bot" }).eq("id", conversa.id);
+      conversa.status = "bot";
+      const { data: ultimas } = await db.from("mensagens").select("id, direcao, tipo, texto, conteudo, status, wa_message_id, criado_em")
+        .eq("conversa_id", conversa.id).order("criado_em", { ascending: false }).limit(20);
+      const m = (ultimas ?? []).find((x) => x.direcao === "entrada" || x.status !== "falhou");
+      const esperando = m?.direcao === "entrada" && m.tipo !== "reaction" && Date.now() - Date.parse(m.criado_em) < 864e5;
+      const { data: canal } = await db.from("canais_whatsapp")
+        .select("id, empresa_id, ativo, phone_number_id, empresas(nome, segmento, config)").eq("id", conversa.canal_id).maybeSingle();
+      if (!esperando || !comChave || !canal?.ativo) return ok({ respondendo: false });
+      const { data: contato } = await db.from("contatos").select("id, nome, tags, wa_id").eq("id", conversa.contato_id).single();
+      const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", canal.id).maybeSingle();
+      if (!contato || !segredo) return ok({ respondendo: false });
+      const trabalho = atenderConversa(db, {
+        canal,
+        contato,
+        conversa,
+        token: segredo.access_token,
+        mensagemId: m.id,
+        ev: {
+          tipo: "mensagem",
+          phone_number_id: canal.phone_number_id,
+          wa_id: contato.wa_id,
+          wa_message_id: m.wa_message_id,
+          timestamp: Date.parse(m.criado_em) / 1000,
+          formato: m.tipo,
+          texto: m.texto ?? undefined,
+          midia_id: m.conteudo?.midia_id,
+          bruto: {},
+        },
+      }).catch((e) => console.error("retomar", e));
+      const runtime = (globalThis as Qualquer).EdgeRuntime;
+      if (runtime?.waitUntil) runtime.waitUntil(trabalho);
+      else await trabalho;
+      return ok({ respondendo: true });
     }
     case "aviso_ligar": {
       const s = corpo.aparelho ?? {};

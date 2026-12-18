@@ -50,13 +50,19 @@ function preparar() {
       if (modo.semMensagens) return erro(10, "no permission");
       return Response.json({ data: Object.keys(conversas).map((id) => ({ id, updated_time: conversas[id].at(-1)?.created_time })) });
     }
+    if (p === "999/subscribed_apps") {
+      modo.assinou = (modo.assinou ?? 0) + 1;
+      return modo.semAssinar ? erro(100, "no callback") : Response.json({ success: true });
+    }
     if (p.endsWith("/messages") && init.method === "POST") {
       const c = JSON.parse(init.body);
+      if (modo.foraDaJanela) return erro(10, "(#10) outside of allowed window");
       enviados.push(c);
       const id = `out${++n}`;
       conversas.c1?.push(msg(EU, c.message.text ?? "", 0, { id }));
       return Response.json({ message_id: id });
     }
+    if (p === modo.quebrada) return erro(2, "temporário");
     if (conversas[p]) {
       if (modo.simples && url.searchParams.get("fields") !== "messages") return erro(100, "unsupported");
       const d = [...conversas[p]].reverse();
@@ -170,6 +176,73 @@ Deno.test({ name: "login unificado: lê, responde e não tenta renovar", ...opco
   await ler();
   igual(enviados.map((e) => e.message.text), ["Oi, Ana!"]);
   igual(db.linhas("canais_segredos")[0].access_token, token);
+} });
+
+Deno.test({ name: "Meta recusa a resposta: passa para o corretor; devolver ao robô tenta de novo", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "Bom dia", 5)];
+  modo.foraDaJanela = true;
+  roteiro = [diz("Bom dia!"), diz("Bom dia, Ana!")];
+  await ler();
+  igual([conversa().status, enviados.length], ["aguardando", 0]);
+  const f = db.linhas("mensagens").find((m) => m.status === "falhou")!;
+  assert(f.erro.includes("aplicativo do Instagram") && f.erro.includes("#10"));
+  modo.foraDaJanela = false;
+  igual((await acao({ acao: "retomar", conversa_id: conversa().id })).dados, { respondendo: true });
+  igual(enviados.map((e) => e.message.text), ["Bom dia, Ana!"]);
+  igual(conversa().status, "bot");
+  // Já respondida: só devolve, sem repetir
+  igual((await acao({ acao: "retomar", conversa_id: conversa().id })).dados, { respondendo: false });
+  igual((await acao({ acao: "retomar", conversa_id: "outra" })).status, 404);
+  igual(enviados.length, 1);
+} });
+
+Deno.test({ name: "chave desligada cala o robô até em conversa dele", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "oi", 5)];
+  roteiro = [diz("Oi!")];
+  await ler();
+  db.linhas("empresas")[0].config.ia.instagram = false;
+  conversas.c1.push(msg(ANA, "e aí?", 0));
+  await ler();
+  igual([enviados.length, conversa().status], [1, "aguardando"]);
+} });
+
+Deno.test({ name: "conversa com defeito não trava as outras; assina uma vez; foto minha tira o robô", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  const antes = db.linhas("canais_whatsapp")[0].sincronizado_em = new Date(Date.now() - 60000).toISOString();
+  conversas.ruim = [msg(ANA, "x", 1)];
+  conversas.c1 = [msg(ANA, "oi", 5)];
+  modo.quebrada = "ruim";
+  modo.semAssinar = true;
+  roteiro = [diz("Oi!")];
+  await ler();
+  igual(enviados.length, 1);
+  igual(db.linhas("canais_whatsapp")[0].sincronizado_em, antes); // relê do mesmo ponto
+  assert(db.linhas("canais_whatsapp")[0].assinatura.includes("no callback"));
+  db.linhas("canais_whatsapp")[0].sincronizado_em = new Date(Date.now() - 900000).toISOString();
+  await ler();
+  assert(db.linhas("canais_whatsapp")[0].sincronizado_em > antes); // depois de 10 min, segue em frente
+  igual([modo.assinou, db.linhas("webhook_eventos").length], [1, 1]);
+  conversas.c1.push(msg(EU, "", 60, { attachments: { data: [{ image_data: { url: "https://x.cdninstagram.com/b.jpg" } }] } }));
+  await ler();
+  igual([conversa().status, db.linhas("mensagens").at(-1)!.texto], ["humano", "[foto enviada pelo Instagram]"]);
+} });
+
+Deno.test({ name: "reconectar continua de onde parou", ...opcoes, fn: async () => {
+  preparar();
+  await conectar(3600);
+  const c = db.linhas("canais_whatsapp")[0];
+  const antes = c.conectado_em;
+  await acao({ acao: "instagram_desconectar" });
+  await acao({ acao: "instagram_conectar", token: TOKEN });
+  igual([c.conectado_em, c.sincronizado_em, c.ativo], [antes, antes, true]);
+  c.sincronizado_em = "2026-01-01T00:00:00Z";
+  await acao({ acao: "instagram_conectar", token: TOKEN });
+  assert(c.conectado_em > antes);
 } });
 
 Deno.test("partes puras", () => {

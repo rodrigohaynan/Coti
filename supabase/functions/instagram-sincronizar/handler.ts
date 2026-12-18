@@ -2,18 +2,19 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { avisar } from "../_shared/avisos.ts";
-import { comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
+import { assinar, comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
 import { tokenRecusado } from "../_shared/whatsapp.ts";
 import { processarMensagem } from "../whatsapp-webhook/handler.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
 const DIA = 24 * 60 * 60 * 1000;
+const MINUTO = 60 * 1000;
 const FOLGA = 3 * 60 * 1000; // relê os últimos minutos: a Meta pode demorar a listar
 
 export async function sincronizarTudo(db: SupabaseClient) {
   const { data: canais } = await db.from("canais_whatsapp")
-    .select("id, empresa_id, phone_number_id, waba_id, numero_exibicao, criado_em, conectado_em, sincronizado_em, erro, empresas(nome, segmento, config)")
+    .select("id, empresa_id, phone_number_id, waba_id, numero_exibicao, criado_em, conectado_em, sincronizado_em, erro, assinatura, empresas(nome, segmento, config)")
     .eq("tipo", "instagram").eq("ativo", true);
   await Promise.all((canais ?? []).map((c) =>
     sincronizar(db, c).catch(async (e) => {
@@ -41,13 +42,17 @@ export async function sincronizar(db: SupabaseClient, canal: Qualquer) {
   };
   const conectado = Date.parse(canal.conectado_em ?? canal.criado_em);
   const desde = Math.max(conectado, Date.parse(canal.sincronizado_em ?? canal.conectado_em ?? canal.criado_em) - FOLGA);
-  const conversas = await conversasRecentes(token, desde, conta);
+  if (!canal.assinatura) {
+    const assinatura = await assinar(token, conta.id).then(() => "ok", (e) => String(e?.message ?? e).slice(0, 300));
+    await db.from("canais_whatsapp").update({ assinatura }).eq("id", canal.id);
+  }
+  const { conversas, falhas } = await conversasRecentes(token, desde, conta);
 
   const empresa = canal.empresas as Qualquer;
   const robo = empresa?.config?.ia?.instagram === true && iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id));
   const entradas: Promise<void>[] = [];
   for (const msgs of conversas) {
-    const novas = msgs.filter((m) => m.quando > conectado && m.quando > inicio - DIA);
+    const novas = msgs.filter((m) => m.quando > conectado);
     const recebidas = novas.filter((m) => !m.minha);
     if (recebidas.length) {
       // Quem já conversava antes da conexão fica com o corretor: pode ser amigo ou negócio em andamento
@@ -63,9 +68,15 @@ export async function sincronizar(db: SupabaseClient, canal: Qualquer) {
         );
       }
     }
-    for (const m of novas.filter((x) => x.minha && x.texto && x.quando < inicio - 45000)) await registrarMinha(db, canal, m);
+    for (const m of novas.filter((x) => x.minha && x.quando < inicio - 45000)) await registrarMinha(db, canal, m);
   }
-  await db.from("canais_whatsapp").update({ sincronizado_em: new Date(inicio).toISOString(), erro: null }).eq("id", canal.id);
+  // Se alguma conversa falhou, relê do mesmo ponto por até 10 minutos antes de desistir dela
+  const avanca = !falhas.length || inicio - desde > 10 * MINUTO;
+  if (falhas.length && avanca) {
+    await db.from("webhook_eventos").insert({ corpo: { origem: "instagram", conversas: falhas.length }, erro: falhas[0].slice(0, 500) });
+  }
+  await db.from("canais_whatsapp")
+    .update({ erro: null, ...(avanca ? { sincronizado_em: new Date(inicio).toISOString() } : {}) }).eq("id", canal.id);
 
   if (inicio - Date.parse(segredo.atualizado_em) > 7 * DIA) {
     const novo = await renovarToken(token);
@@ -95,12 +106,18 @@ async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG
   const { data: conversa } = await db.from("conversas").select("id, status, ultima_mensagem_em")
     .eq("contato_id", contato.id).eq("canal_id", canal.id).neq("status", "encerrada").maybeSingle();
   if (!conversa) return;
-  const { data: saidas } = await db.from("mensagens").select("texto, wa_message_id")
+  const { data: saidas } = await db.from("mensagens").select("texto, tipo, wa_message_id, criado_em")
     .eq("conversa_id", conversa.id).eq("direcao", "saida").order("criado_em", { ascending: false }).limit(60);
   // O que saiu daqui volta na leitura: reconhece pelo id ou pelo texto (mensagens longas são divididas)
   const meu = simples(m.texto);
-  const daqui = (s: string) => (meu.length < 20 ? simples(s) === meu : simples(s).includes(meu));
-  if ((saidas ?? []).some((s) => s.wa_message_id === m.id || daqui(s.texto ?? ""))) return;
+  const daqui = (s: Qualquer) =>
+    s.wa_message_id === m.id ||
+    (meu
+      ? (meu.length < 20 ? simples(s.texto ?? "") === meu : simples(s.texto ?? "").includes(meu))
+      : m.formato === "image" && s.tipo === "image" && Math.abs(Date.parse(s.criado_em) - m.quando) < 5 * MINUTO);
+  if ((saidas ?? []).some(daqui)) return;
+  const nomes: Record<string, string> = { image: "foto", video: "vídeo", audio: "áudio" };
+  const texto = m.texto || `[${nomes[m.formato] ?? "arquivo"} enviado pelo Instagram]`.replace("foto enviado", "foto enviada");
   const quando = new Date(m.quando).toISOString();
   const { data: nova } = await db.from("mensagens").upsert({
     empresa_id: canal.empresa_id,
@@ -108,7 +125,7 @@ async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG
     direcao: "saida",
     autor: "atendente",
     tipo: "texto",
-    texto: m.texto,
+    texto,
     wa_message_id: m.id,
     status: "enviada",
     criado_em: quando,
@@ -116,6 +133,6 @@ async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG
   if (!nova?.length) return;
   await db.from("conversas").update({
     status: "humano",
-    ...(quando > (conversa.ultima_mensagem_em ?? "") ? { ultima_mensagem: m.texto.slice(0, 200), ultima_mensagem_em: quando } : {}),
+    ...(quando > (conversa.ultima_mensagem_em ?? "") ? { ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: quando } : {}),
   }).eq("id", conversa.id);
 }

@@ -79,7 +79,6 @@ export async function tratarRequisicao(req: Request, db: SupabaseClient): Promis
 
 // ---------------------------------------------------------------------
 export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida, statusInicial = "bot") {
-  const instagram = ehInstagram(ev.wa_id);
   // 1) Canal e empresa
   const { data: canal } = await db
     .from("canais_whatsapp")
@@ -87,9 +86,6 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
     .eq("phone_number_id", ev.phone_number_id)
     .maybeSingle();
   if (!canal || !canal.ativo) return;
-  // deno-lint-ignore no-explicit-any
-  const empresa = canal.empresas as any;
-
   const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", canal.id).single();
   const token: string = segredo!.access_token;
 
@@ -134,22 +130,41 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
     await db.from("contatos").update({ dados: { origem_anuncio: ev.referral } }).eq("id", contato.id);
   }
 
+  await atenderConversa(db, { canal, contato, conversa, token, ev, mensagemId: inserida[0].id });
+}
+
+/** Responde à mensagem já gravada ou, se o robô não está na conversa, avisa o corretor. */
+export async function atenderConversa(
+  db: SupabaseClient,
+  // deno-lint-ignore no-explicit-any
+  { canal, contato, conversa, token, ev, mensagemId }: { canal: any; contato: any; conversa: any; token: string; ev: MensagemRecebida; mensagemId: string },
+) {
+  const instagram = ehInstagram(ev.wa_id);
+  const empresa = canal.empresas;
+  const comIA = iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id));
+  const avisarCorretor = async (texto: string) => {
+    if (empresa?.segmento !== "imobiliario" || ev.formato === "reaction") return;
+    const { data: ficha } = await db.from("crm_clientes")
+      .select("id, nome").eq("empresa_id", canal.empresa_id).eq("contato_id", contato.id).maybeSingle();
+    await avisar(db, canal.empresa_id, {
+      titulo: `${instagram ? "📸" : "💬"} ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
+      texto,
+      cliente: ficha?.id,
+    });
+  };
+  const passarParaCorretor = async (texto: string) => {
+    await db.from("conversas").update({ status: "aguardando" }).eq("id", conversa.id).eq("status", "bot");
+    await avisarCorretor(texto);
+  };
+
   // Corretor atendendo: só avisa o celular
-  if (conversa.status !== "bot") {
-    if (empresa?.segmento === "imobiliario" && ev.formato !== "reaction") {
-      const { data: ficha } = await db.from("crm_clientes")
-        .select("id, nome").eq("empresa_id", canal.empresa_id).eq("contato_id", contato.id).maybeSingle();
-      await avisar(db, canal.empresa_id, {
-        titulo: `${instagram ? "📸" : "💬"} ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
-        texto: resumoMensagem(ev),
-        cliente: ficha?.id,
-      });
-    }
-    return;
-  }
+  if (conversa.status !== "bot") return await avisarCorretor(resumoMensagem(ev));
+  // No Direct o robô só fala com a chave do cartão ligada, mesmo em conversa que já era dele
+  if (instagram && !(comIA && empresa?.config?.ia?.instagram === true)) return await passarParaCorretor(resumoMensagem(ev));
 
   let enviadas = 0;
   let avisouToken = false;
+  let recusada = ""; // a Meta não aceitou a resposta, e não é problema de token
   const enviarSaida = async (payload: Record<string, unknown>, texto: string, tipo: string, semPausa = false) => {
     let wamid: string | null = null;
     let erro: string | null = null;
@@ -162,7 +177,8 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
       wamid = await enviar(ev.phone_number_id, token, payload);
     } catch (e) {
       erro = String((e as Error).message ?? e);
-      if (tokenRecusado(e) && !avisouToken) {
+      if (!tokenRecusado(e)) recusada = erro;
+      else if (!avisouToken) {
         avisouToken = true;
         await avisar(db, canal.empresa_id, {
           titulo: `⚠️ ${contato.nome ?? "Um cliente"} ficou sem resposta`,
@@ -189,24 +205,27 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
   };
 
   // 5) Atendente com IA. Sem chave, desligada ou com falha, segue o roteiro fixo.
-  if (iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id))) {
+  if (comIA) {
     await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
     const atendeu = await atenderComIA({
       db,
       empresa: { id: canal.empresa_id, nome: empresa.nome, config: empresa.config },
       contato,
       conversa,
-      mensagemId: inserida[0].id,
+      mensagemId,
       ev,
       token,
       enviarSaida,
     });
+    if (recusada && !enviadas) return await passarParaCorretor(`Ficou sem resposta: ${resumoMensagem(ev)}`);
     if (atendeu) {
       if (enviadas) {
         await db.from("conversas").update({ fluxo_estado: { ...(conversa.fluxo_estado ?? {}), ia: true } }).eq("id", conversa.id);
       }
       return;
     }
+    // O roteiro de botões não existe no Direct: com a IA fora do ar, quem atende é o corretor
+    if (instagram) return await passarParaCorretor(resumoMensagem(ev));
   }
 
   const estadoAtual = (conversa.fluxo_estado ?? {}) as Estado & { iniciado?: boolean };
@@ -251,7 +270,10 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
 
   // Nada chegou ao cliente (ex.: token inválido): não avança o roteiro,
   // para a próxima mensagem dele recomeçar do mesmo ponto.
-  if (resultado.saidas.length && enviadas === 0) return;
+  if (resultado.saidas.length && enviadas === 0) {
+    if (recusada) await passarParaCorretor(`Ficou sem resposta: ${resumoMensagem(ev)}`);
+    return;
+  }
 
   const atualizacao: Record<string, unknown> = {
     fluxo_id: fluxoId,
