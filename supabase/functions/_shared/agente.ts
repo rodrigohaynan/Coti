@@ -546,7 +546,7 @@ async function situacao(c: Contexto): Promise<string> {
 // ---------------------------------------------------------------------
 export class ErroIA extends Error {}
 
-async function chamar(corpo: Qualquer): Promise<Qualquer> {
+export async function chamar(corpo: Qualquer): Promise<Qualquer> {
   for (let t = 0;; t++) {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -650,6 +650,16 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
   return r;
 }
 
+/** Soma ao uso do dia uma chamada feita fora da conversa. */
+export async function registrarUso(db: SupabaseClient, empresaId: string, u: Qualquer) {
+  const { error } = await db.rpc("somar_uso_robo", {
+    p_empresa: empresaId,
+    p_dia: agora(AGENDA_PADRAO.zone).dia,
+    p_entrada: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0),
+    p_saida: u?.output_tokens ?? 0,
+  });
+  if (error) console.error("uso", error);
+}
 export async function passouDoLimite(c: Contexto): Promise<boolean> {
   const limite = c.empresa.config?.ia?.limite_diario ?? 300;
   const { data } = await c.db.from("robo_uso").select("respostas")

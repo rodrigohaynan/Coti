@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { lerPrints, printsValidos } from "../_shared/leitor.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
 import { atenderConversa } from "../whatsapp-webhook/handler.ts";
 import { contasDoToken, testarConversas } from "../_shared/instagram.ts";
@@ -89,6 +90,20 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         return ok({ textos: r.textos, acoes: r.acoes, transferir: r.transferir });
       } catch (e) {
         console.error("simular", e);
+        return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
+      }
+    }
+    // Cadastro de imóvel por print: lê as imagens e devolve a ficha para revisão
+    case "ler_imovel": {
+      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
+      if (!printsValidos(corpo.prints)) return falha(400, "prints", "Envie de 1 a 4 prints em JPG, PNG ou WebP.");
+      if (await passouDoLimite({ db, empresa })) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
+      try {
+        const ficha = await lerPrints(db, empresaId, corpo.prints, typeof corpo.texto === "string" ? corpo.texto : "");
+        return ficha ? ok({ ficha }) : falha(422, "sem_imovel", "Não encontrei um imóvel nesses prints. Escolha um print em que o texto apareça.");
+      } catch (e) {
+        console.error("ler_imovel", e);
         return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
       }
     }
