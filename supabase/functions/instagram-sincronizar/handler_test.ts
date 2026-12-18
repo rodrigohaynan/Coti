@@ -39,12 +39,14 @@ function preparar() {
       return Response.json(roteiro.shift());
     }
     if (url.hostname.endsWith("cdninstagram.com")) return new Response(new Uint8Array([1]), { headers: { "content-type": "image/jpeg" } });
-    if (url.hostname !== "graph.instagram.com") throw new Error("endereço inesperado " + url);
+    const unificado = new Headers(init?.headers).get("authorization")?.startsWith("Bearer EAA") ?? false;
+    if (url.hostname !== (unificado ? "graph.facebook.com" : "graph.instagram.com")) throw new Error("endereço inesperado " + url);
     if (modo.vencido) return erro(190, "Session expired");
     const p = url.pathname.replace(/^\/v[\d.]+\//, "");
-    if (url.pathname === "/refresh_access_token") return Response.json({ access_token: "novo" });
+    if (url.pathname === "/refresh_access_token") return Response.json({ access_token: "IGnovo" });
+    if (p === "me/assigned_instagram_accounts") return Response.json({ data: modo.contas ?? [{ id: "999", username: EU.username }] });
     if (p === "me") return Response.json({ id: "app1", user_id: "999", username: EU.username, name: "Rodrigo Amaral" });
-    if (p === "me/conversations") {
+    if (p === "999/conversations") {
       if (modo.semMensagens) return erro(10, "no permission");
       return Response.json({ data: Object.keys(conversas).map((id) => ({ id, updated_time: conversas[id].at(-1)?.created_time })) });
     }
@@ -67,8 +69,8 @@ function preparar() {
   }) as any;
 }
 const acao = (a: any, papel = "dono") => tratarAcao(db as any, "u", papel, { empresa_id: "emp", ...a });
-async function conectar(ha = 600) {
-  igual((await acao({ acao: "instagram_conectar", token: TOKEN })).dados, { usuario: EU.username });
+async function conectar(ha = 600, token = TOKEN) {
+  igual((await acao({ acao: "instagram_conectar", token })).dados, { usuario: EU.username });
   const c = db.linhas("canais_whatsapp")[0];
   c.conectado_em = c.sincronizado_em = new Date(Date.now() - ha * 1000).toISOString();
 }
@@ -140,7 +142,7 @@ Deno.test({ name: "token: recusa, vencimento, renovação e desconexão", ...opc
   await conectar();
   db.linhas("canais_segredos")[0].atualizado_em = "2026-01-01T00:00:00Z";
   await ler();
-  igual(db.linhas("canais_segredos")[0].access_token, "novo");
+  igual(db.linhas("canais_segredos")[0].access_token, "IGnovo");
   modo.vencido = true;
   await ler();
   assert(db.linhas("canais_whatsapp")[0].erro.includes("Troque o token"));
@@ -149,6 +151,25 @@ Deno.test({ name: "token: recusa, vencimento, renovação e desconexão", ...opc
   igual([db.linhas("canais_whatsapp").length, db.linhas("canais_whatsapp")[0].erro], [1, null]);
   await acao({ acao: "instagram_desconectar" });
   igual([db.linhas("canais_whatsapp")[0].ativo, db.linhas("canais_segredos").length], [false, 0]);
+} });
+
+Deno.test({ name: "login unificado: lê, responde e não tenta renovar", ...opcoes, fn: async () => {
+  preparar();
+  const token = "EAA" + "b".repeat(80);
+  modo.contas = [];
+  assert((await acao({ acao: "instagram_conectar", token })).dados.mensagem.includes("nenhum Instagram"));
+  modo.contas = [{ id: "1", username: "cotidianasolucoes" }, { id: "999", username: EU.username }];
+  igual((await acao({ acao: "instagram_conectar", token })).dados, { escolher: ["cotidianasolucoes", EU.username] });
+  igual((await acao({ acao: "instagram_conectar", token, usuario: EU.username })).dados, { usuario: EU.username });
+  igual((await acao({ acao: "instagram_conectar", token, usuario: "outro" })).status, 400);
+  modo.contas = undefined;
+  await conectar(600, token);
+  db.linhas("canais_segredos")[0].atualizado_em = "2026-01-01T00:00:00Z";
+  conversas.c1 = [msg(ANA, "oi", 3)];
+  roteiro = [diz("Oi, Ana!")];
+  await ler();
+  igual(enviados.map((e) => e.message.text), ["Oi, Ana!"]);
+  igual(db.linhas("canais_segredos")[0].access_token, token);
 } });
 
 Deno.test("partes puras", () => {

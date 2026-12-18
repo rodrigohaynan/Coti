@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
-import { contaDoToken, testarConversas } from "../_shared/instagram.ts";
+import { contasDoToken, testarConversas } from "../_shared/instagram.ts";
 import { dadosDoNumero, tokenRecusado } from "../_shared/whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -109,21 +109,31 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
       if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode conectar o Instagram.");
       const token = String(corpo.token ?? "").trim();
       if (!/^[\w.-]{40,1000}$/.test(token)) return falha(400, "token", "Esse token não parece completo. Copie de novo na Meta.");
-      let conta;
+      let contas;
       try {
-        conta = await contaDoToken(token);
+        contas = await contasDoToken(token);
       } catch (e) {
         console.error("Instagram", e);
         return falha(400, "token", "O Instagram não aceitou esse token. Gere outro no painel da Meta e cole aqui.");
       }
+      const quer = String(corpo.usuario ?? "");
+      const conta = quer ? contas.find((c) => c.usuario === quer) : contas[0];
+      if (!conta) {
+        return falha(
+          400,
+          "conta",
+          "O token foi aceito, mas não dá acesso a nenhum Instagram. Na Meta, adicione a sua conta em Gerar tokens de acesso e gere o token por lá.",
+        );
+      }
+      if (!quer && contas.length > 1) return ok({ escolher: contas.map((c) => c.usuario) });
       try {
-        await testarConversas(token);
+        await testarConversas(token, conta.id);
       } catch (e) {
         console.error("Instagram", e);
         return falha(
           400,
           "mensagens",
-          `O token vale para @${conta.usuario}, mas não deixa ler as mensagens. No Instagram, ligue "Permitir acesso às mensagens" e, na Meta, inclua a permissão instagram_business_manage_messages. (${(e as Error).message})`,
+          `O token vale para @${conta.usuario}, mas não deixa ler as mensagens. No Instagram, ligue "Permitir acesso às mensagens" e, na Meta, inclua a permissão de mensagens (instagram_manage_messages). (${(e as Error).message})`,
         );
       }
       const { data: existente } = await db.from("canais_whatsapp").select("id, empresa_id").eq("phone_number_id", conta.id).maybeSingle();

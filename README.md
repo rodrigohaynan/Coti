@@ -125,8 +125,8 @@ A chave é paga por você, então só vale para empresas listadas em `ia_empresa
 ## Instagram Direct
 
 As mensagens são lidas pela Conversations API a cada 30 segundos (`instagram-sincronizar`, chamada pelo
-`pg_cron`), porque a Meta só entrega webhooks com o app publicado. O token é colado no CRM (Integrações) e
-renovado sozinho. Só entram mensagens posteriores à conexão; quem já conversava antes fica com o corretor.
+`pg_cron`), porque a Meta só entrega webhooks com o app publicado. O token é colado no CRM (Integrações):
+o do login unificado não expira, e o do login do Instagram é renovado sozinho. Só entram mensagens posteriores à conexão; quem já conversava antes fica com o corretor.
 Se a resposta sai pelo aplicativo do Instagram, o robô deixa a conversa. Código: `_shared/instagram.ts`.
 
 O agendamento é criado uma vez no SQL Editor (a chave fica em `instagram_agendador`):

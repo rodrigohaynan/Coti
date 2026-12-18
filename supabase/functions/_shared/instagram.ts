@@ -1,5 +1,9 @@
 // =====================================================================
-// Instagram Direct pela API com login do Instagram.
+// Instagram Direct. Aceita os dois tipos de token da Meta:
+//  - login unificado (apps novos): token de usuário do sistema, em
+//    graph.facebook.com, que não expira;
+//  - login do Instagram (apps antigos): token "IG...", em
+//    graph.instagram.com, renovado a cada 60 dias.
 // Lê as conversas pela Conversations API, sem depender do webhook (que a
 // Meta só entrega com o app publicado). Na base, contato e mensagem do
 // Instagram levam o prefixo "ig:" para não se misturar com telefones.
@@ -8,14 +12,15 @@ import { ErroWhatsApp, type MensagemRecebida, tokenRecusado } from "./whatsapp.t
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
-const BASE = () => Deno.env.get("IG_GRAPH_BASE") ?? "https://graph.instagram.com";
+const doInstagram = (token: string) => /^IG/.test(token);
+const base = (token: string) => `https://graph.${doInstagram(token) ? "instagram" : "facebook"}.com`;
 const VERSAO = Deno.env.get("IG_GRAPH_VERSION") ?? "v24.0";
 
 export const ehInstagram = (id: string | null | undefined) => !!id?.startsWith("ig:");
 const semPrefixo = (id: string) => id.replace(/^ig:/, "");
 
 async function ig(caminho: string, token: string, corpo?: unknown): Promise<Qualquer> {
-  const r = await fetch(`${BASE()}/${VERSAO}/${caminho}`, {
+  const r = await fetch(`${base(token)}/${VERSAO}/${caminho}`, {
     method: corpo ? "POST" : "GET",
     headers: { Authorization: `Bearer ${token}`, ...(corpo ? { "Content-Type": "application/json" } : {}) },
     ...(corpo ? { body: JSON.stringify(corpo) } : {}),
@@ -95,14 +100,20 @@ export interface Conta {
   usuario: string;
   nome: string;
 }
-export async function contaDoToken(token: string): Promise<Conta> {
+/** Contas que o token alcança. No login unificado, "me" é o usuário do sistema e as contas ficam atribuídas a ele. */
+export async function contasDoToken(token: string): Promise<Conta[]> {
+  if (!doInstagram(token)) {
+    const { data } = await ig("me/assigned_instagram_accounts?fields=id,username&limit=50", token);
+    return (data ?? []).map((c: Qualquer) => ({ id: String(c.id), idApp: String(c.id), usuario: c.username ?? "", nome: c.username ?? "" }));
+  }
   const c = await ig("me?fields=id,user_id,username,name", token);
-  return { id: String(c.user_id ?? c.id), idApp: String(c.id), usuario: c.username ?? "", nome: c.name ?? c.username ?? "" };
+  return [{ id: String(c.user_id ?? c.id), idApp: String(c.id), usuario: c.username ?? "", nome: c.name ?? c.username ?? "" }];
 }
-export const testarConversas = (token: string) => ig("me/conversations?platform=instagram&limit=1", token);
-/** Renova o token de 60 dias. Devolve null se ainda não dá para renovar. */
+export const testarConversas = (token: string, contaId: string) => ig(`${contaId}/conversations?platform=instagram&limit=1`, token);
+/** Renova o token de 60 dias. Devolve null se não precisa ou ainda não dá para renovar. */
 export async function renovarToken(token: string): Promise<string | null> {
-  const r = await fetch(`${BASE()}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`, {
+  if (!doInstagram(token)) return null;
+  const r = await fetch(`${base(token)}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`, {
     signal: AbortSignal.timeout(15000),
   }).catch(() => null);
   return (r?.ok && (await r.json().catch(() => null))?.access_token) || null;
@@ -152,7 +163,7 @@ export function lerMensagem(m: Qualquer, conta: Conta): MensagemIG | null {
 }
 /** Conversas mexidas desde a última leitura, cada uma com as mensagens em ordem. */
 export async function conversasRecentes(token: string, desde: number, conta: Conta): Promise<MensagemIG[][]> {
-  const { data } = await ig("me/conversations?platform=instagram&fields=id,updated_time&limit=25", token);
+  const { data } = await ig(`${conta.id}/conversations?platform=instagram&fields=id,updated_time&limit=25`, token);
   const mexidas = (data ?? []).filter((c: Qualquer) =>
     !c.updated_time || Date.parse(String(c.updated_time).replace(/\+0000$/, "Z")) >= desde
   ).slice(0, 12);
