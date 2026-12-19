@@ -335,6 +335,14 @@ export async function tokenLongo(token: string): Promise<{ token: string; expira
   }
 }
 
+/** Ativa o número na Cloud API. O PIN vira a confirmação em duas etapas do número. */
+export async function registrarNumero(phoneNumberId: string, token: string, pin: string) {
+  return await graph(`${phoneNumberId}/register`, token, {
+    method: "POST",
+    body: JSON.stringify({ messaging_product: "whatsapp", pin }),
+  });
+}
+
 export async function assinarWebhookDaWaba(wabaId: string, token: string) {
   return await graph(`${wabaId}/subscribed_apps`, token, { method: "POST" });
 }

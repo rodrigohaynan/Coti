@@ -110,6 +110,10 @@ class Consulta {
     this.filtros.push((r) => r[c] !== v);
     return this;
   }
+  in(c: string, v: any[]) {
+    this.filtros.push((r) => v.includes(r[c]));
+    return this;
+  }
   is(c: string, v: any) {
     this.filtros.push((r) => (r[c] ?? null) === v);
     return this;
