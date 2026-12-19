@@ -234,7 +234,7 @@ export const FERRAMENTAS = [
       outros: {
         type: "array",
         description:
-          "Qualquer outro dado útil para o corretor que não tenha campo próprio. Exemplos de campo: Nome completo, Estado civil, Profissão, Filhos, Pets, Prazo para mudar, Melhor horário, Motivo da mudança, Mora hoje em, Imóvel para dar na troca, Vagas, Quem decide junto. Use sempre o mesmo nome de campo. Não anote senha, cartão, conta bancária, saúde, religião nem política. CPF, renda e FGTS vão em salvar_dados_simulacao.",
+          "Qualquer outro dado útil para o corretor que não tenha campo próprio. Exemplos de campo: Nome completo, Estado civil, Profissão, Filhos, Pets, Prazo para mudar, Melhor horário, Motivo da mudança, Mora hoje em, Imóvel para dar na troca, Vagas, Quem decide junto. Use sempre o mesmo nome de campo. Não anote visita, imóvel que ele viu ou gostou, nem o andamento da conversa: o CRM já guarda. Não anote senha, cartão, conta bancária, saúde, religião nem política. CPF, renda e FGTS vão em salvar_dados_simulacao.",
         items: objeto({ campo: texto("Nome do dado, até 3 palavras"), valor: texto("O que ele disse, curto") }, ["campo", "valor"]),
       },
     }),
@@ -318,7 +318,7 @@ export function emReais(v: unknown): number {
   const n = /^\d+\.\d{1,2}$/.test(m[1]) ? Number(m[1]) : Number(m[1].replace(/\./g, "") + (m[2] ? "." + m[2] : ""));
   return Math.round(n * (m[3]?.startsWith("milh") ? 1e6 : m[3] ? 1e3 : 1)) || 0;
 }
-const PROIBIDO = /\b(cpf|rg|senha|cartao|conta bancaria|agencia|pix|doenca|saude|religiao|politica|partido)\b/;
+const PROIBIDO = /^(interesse|visita|imove(l|is) (de interesse|consultad|vist|anterior)|andamento|status|situacao)|\b(cpf|rg|senha|cartao|conta bancaria|agencia|pix|doenca|saude|religiao|politica|partido)\b/;
 function outrosDados(lista: unknown): Record<string, string> {
   const saida: Record<string, string> = {};
   for (const x of Array.isArray(lista) ? lista.slice(0, 12) : []) {
@@ -719,6 +719,9 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
 const LEITURA = `Você lê a conversa de um corretor de imóveis com um cliente e completa a ficha do cliente no CRM.
 
 - Registre tudo o que o CLIENTE contou sobre ele e sobre o que procura, usando as ferramentas numa única resposta. Detalhes também contam.
+- Percorra a conversa inteira, do começo ao fim, e confira campo por campo das ferramentas o que dá para preencher.
+- Perguntar por imóvel à venda quer dizer objetivo Comprar; por aluguel, Locação anual. Marcar visita a um imóvel à venda também é Comprar.
+- Bairro, condomínio ou região que ele procurou entra em bairro, mesmo que não haja imóvel lá. Se forem vários, anote todos, separados por "ou".
 - Só o que ele disse. Pergunta do corretor sem resposta não é dado. "Sim", "não" e números valem pela pergunta logo antes.
 - Características e preço de um imóvel anunciado não são dados do cliente. O preço só é orçamento dele se ele disser que pode pagar ou que quer aquele imóvel.
 - Não registre o que já está na ficha.

@@ -362,7 +362,7 @@ Deno.test("partes puras: turnos, balões, agenda e instruções", () => {
 Deno.test({ name: "ficha guarda dados sem campo próprio, sem repetir nem aceitar o que é proibido", ...opcoes, fn: async () => {
   await preparar();
   roteiro = [
-    usa(["atualizar_ficha", { email: "ana@x.com", outros: [{ campo: "estado civil", valor: "Casada" }, { campo: "Pets", valor: "2 cães" }, { campo: "Senha do banco", valor: "123" }] }],
+    usa(["atualizar_ficha", { email: "ana@x.com", outros: [{ campo: "estado civil", valor: "Casada" }, { campo: "Pets", valor: "2 cães" }, { campo: "Senha do banco", valor: "123" }, { campo: "Visita agendada", valor: "sábado" }, { campo: "Imóvel de interesse", valor: "112" }] }],
       ["salvar_dados_simulacao", { fin_renda: "11000", fin_entrada: "R$ 40 mil", fin_cpf: "529.982.247-25" }]),
     texto("Anotei!"),
     usa(["atualizar_ficha", { outros: [{ campo: "Estado Civil", valor: "Divorciada" }] }]),
