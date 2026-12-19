@@ -8,7 +8,7 @@ Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
 Deno.env.set("WA_ATRASO_DIGITANDO", "0.01"); // 6 s viram 60 ms
 const { tratarRequisicao } = await import("./handler.ts");
 const { tratarAcao } = await import("../robo-ia/handler.ts");
-const { arrumarTurnos, baloes, horariosLivres, instrucoes } = await import("../_shared/agente.ts");
+const { arrumarTurnos, baloes, emReais, horariosLivres, instrucoes } = await import("../_shared/agente.ts");
 const { semPrecoAntigo } = await import("../_shared/imoveis.ts");
 const { cifrar, enderecoValido } = await import("../_shared/avisos.ts");
 
@@ -357,4 +357,45 @@ Deno.test("partes puras: turnos, balões, agenda e instruções", () => {
   igual(horariosLivres(ag, [{ data: "2026-12-18", hora: "10:00" }], "2026-12-18", { dia: "2026-12-17", hora: "08:00" }), ["09:00"]);
   igual(horariosLivres(ag, [], "2026-12-17", { dia: "2026-12-17", hora: "09:30" }), ["10:30"]);
   assert(instrucoes({ id: "e", nome: "x" }).includes("assistente virtual de Rodrigo Amaral"));
+});
+
+Deno.test({ name: "ficha guarda dados sem campo próprio, sem repetir nem aceitar o que é proibido", ...opcoes, fn: async () => {
+  await preparar();
+  roteiro = [
+    usa(["atualizar_ficha", { email: "ana@x.com", outros: [{ campo: "estado civil", valor: "Casada" }, { campo: "Pets", valor: "2 cães" }, { campo: "Senha do banco", valor: "123" }] }],
+      ["salvar_dados_simulacao", { fin_renda: "11000", fin_entrada: "R$ 40 mil", fin_cpf: "529.982.247-25" }]),
+    texto("Anotei!"),
+    usa(["atualizar_ficha", { outros: [{ campo: "Estado Civil", valor: "Divorciada" }] }]),
+    (c: any) => {
+      const s = c.system[1].text;
+      assert(s.includes("Pets") && s.includes("11000") && s.includes("já informado") && !s.includes("52998224725"));
+      return texto("Certo.");
+    },
+  ];
+  await chega("sou casada, tenho 2 cães, ganho 11 mil e tenho 40 mil");
+  await chega("na verdade divorciada");
+  const { dados } = db.linhas("crm_clientes")[0];
+  igual([dados.email, dados.extra, dados.memory.entry], ["ana@x.com", { "Estado civil": "Divorciada", Pets: "2 cães" }, 40000]);
+} });
+
+Deno.test({ name: "ler a conversa completa só o que falta na ficha", ...opcoes, fn: async () => {
+  await preparar();
+  roteiro = [usa(["atualizar_ficha", { cidade: "Campo Grande", valor: 300000 }]), texto("Legal!")];
+  await chega("procuro até 300 mil em Campo Grande");
+  conversa().status = "humano";
+  await chega("somos eu, meu marido e 2 filhos. tenho FGTS");
+  roteiro = [usa(["atualizar_ficha", { cidade: "Dourados", valor: 1, outros: [{ campo: "Filhos", valor: "2" }] }], ["salvar_dados_simulacao", { fin_fgts: "Sim" }], ["chamar_corretor", { resumo: "x" }])];
+  const n = enviados.length;
+  const r = await tratarAcao(db as any, "u", "atendente", { empresa_id: "emp", acao: "completar_ficha", conversa_id: conversa().id });
+  igual([r.status, r.dados.novos, enviados.length], [200, 2, n]); // não manda nada ao cliente
+  const { dados } = db.linhas("crm_clientes")[0];
+  igual([dados.city, dados.budget, dados.extra], ["Campo Grande", 300000, { Filhos: "2" }]);
+  igual(db.linhas("leads").at(-1)!.dados.fin_fgts, "Sim");
+  const pedido = pedidos.at(-1).messages[0].content;
+  assert(pedido.includes("CLIENTE: somos eu") && pedido.includes("ASSISTENTE: Legal!"));
+  igual(pedidos.at(-1).tools.map((t: any) => t.name), ["atualizar_ficha", "salvar_dados_simulacao"]);
+} });
+
+Deno.test("valores em reais escritos de vários jeitos", () => {
+  igual(["40 mil", "R$ 40.000,00", "40000", "1,5 milhão", "40k", "não tenho", "11000.50"].map(emReais), [40000, 40000, 40000, 1500000, 40000, 0, 11001]);
 });

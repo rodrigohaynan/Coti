@@ -110,6 +110,10 @@ class Consulta {
     this.filtros.push((r) => r[c] !== v);
     return this;
   }
+  is(c: string, v: any) {
+    this.filtros.push((r) => (r[c] ?? null) === v);
+    return this;
+  }
   gt(c: string, v: any) {
     this.filtros.push((r) => r[c] != null && r[c] > v);
     return this;

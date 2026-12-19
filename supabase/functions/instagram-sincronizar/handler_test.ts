@@ -321,3 +321,26 @@ Deno.test({ name: "resposta interrompida é retomada uma vez só", ...opcoes, fn
   await ler();
   igual(enviados.length, 2);
 } });
+
+Deno.test({ name: "conversa parada completa a ficha uma vez por mensagem nova", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "oi, tenho 2 filhos", 5)];
+  roteiro = [diz("Oi!")];
+  await ler();
+  conversas = {};
+  const passou = (min: number) => conversa().ultima_entrada_em = new Date(Date.now() - min * 60000).toISOString();
+  await ler(); // ainda conversando
+  igual(pedidos.length, 1);
+  conversa().status = "humano";
+  passou(4);
+  roteiro = [usa("atualizar_ficha", { outros: [{ campo: "Filhos", valor: "2" }] })];
+  await ler();
+  await ler();
+  igual([pedidos.length, enviados.length, db.linhas("crm_clientes")[0].dados.extra], [2, 1, { Filhos: "2" }]);
+  // conversa que o robô nunca atendeu é particular: ninguém lê
+  conversa().fluxo_estado = {};
+  passou(3.5);
+  await ler();
+  igual(pedidos.length, 2);
+} });

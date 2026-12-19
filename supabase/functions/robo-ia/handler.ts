@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { atender, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { atender, completarFicha, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { lerPrints, printsValidos } from "../_shared/leitor.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
 import { respostaPendente } from "../whatsapp-webhook/handler.ts";
@@ -203,6 +203,23 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
       if (runtime?.waitUntil) runtime.waitUntil(trabalho);
       else await trabalho;
       return ok({ respondendo: true });
+    }
+    // Botão "Atualizar pela conversa" da ficha do cliente
+    case "completar_ficha": {
+      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
+      const { data: k } = await db.from("conversas").select("id, contatos(id, nome, wa_id)")
+        .eq("id", String(corpo.conversa_id ?? "")).eq("empresa_id", empresaId).maybeSingle();
+      if (!k) return falha(404, "conversa", "Conversa não encontrada.");
+      const c = { db, empresa, contato: (k as Qualquer).contatos, conversaId: k.id };
+      if (await passouDoLimite(c)) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
+      try {
+        const anotados = await completarFicha(c);
+        return ok({ novos: anotados.length });
+      } catch (e) {
+        console.error("completar_ficha", e);
+        return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
+      }
     }
     case "aviso_ligar": {
       const s = corpo.aparelho ?? {};

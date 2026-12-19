@@ -1,6 +1,6 @@
 // Traz as mensagens novas do Direct para o mesmo atendimento do WhatsApp.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { iaLiberada, iaLigada } from "../_shared/agente.ts";
+import { completarFicha, iaDisponivel, iaLiberada, iaLigada, passouDoLimite } from "../_shared/agente.ts";
 import { avisar } from "../_shared/avisos.ts";
 import { assinar, comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
 import { tokenRecusado } from "../_shared/whatsapp.ts";
@@ -28,6 +28,7 @@ export async function sincronizarTudo(db: SupabaseClient) {
     })
   ));
   await retomarParadas(db).catch((e) => console.error("Retomar", e));
+  await completarFichas(db).catch((e) => console.error("Fichas", e));
 }
 
 /**
@@ -45,6 +46,31 @@ async function retomarParadas(db: SupabaseClient) {
     if (c.robo_ocupado_ate && Date.parse(c.robo_ocupado_ate) > Date.now()) return; // respondendo agora
     if (!iaLigada(c.empresas) || !(await iaLiberada(db, c.empresa_id))) return;
     await (await respostaPendente(db, c, true))?.();
+  }));
+}
+
+/**
+ * Quando a conversa para por 3 minutos, relê tudo e completa a ficha: pega o que
+ * o robô deixou passar e o que o cliente contou direto ao corretor. Só em conversa
+ * que o robô já atendeu, para não ler conversa particular.
+ */
+async function completarFichas(db: SupabaseClient) {
+  if (!iaDisponivel()) return;
+  const { data, error } = await db.from("conversas")
+    .select("id, empresa_id, fluxo_estado, ultima_entrada_em, ficha_lida_em, contatos(id, nome, wa_id), empresas(id, nome, segmento, config)")
+    .gt("ultima_entrada_em", new Date(Date.now() - DIA).toISOString())
+    .lt("ultima_entrada_em", new Date(Date.now() - 3 * MINUTO).toISOString());
+  if (error) throw error;
+  const pendentes = ((data ?? []) as Qualquer[]).filter((k) =>
+    k.fluxo_estado?.ia && iaLigada(k.empresas) && (!k.ficha_lida_em || Date.parse(k.ficha_lida_em) < Date.parse(k.ultima_entrada_em))
+  ).slice(0, 3);
+  await Promise.all(pendentes.map(async (k) => {
+    const c = { db, empresa: k.empresas, contato: k.contatos, conversaId: k.id };
+    if (!(await iaLiberada(db, k.empresa_id)) || (await passouDoLimite(c))) return;
+    // Marca antes de ler: se a leitura falhar, espera a próxima mensagem em vez de repetir sem parar
+    const marcar = db.from("conversas").update({ ficha_lida_em: k.ultima_entrada_em }).eq("id", k.id);
+    const { data: minha } = await (k.ficha_lida_em ? marcar.eq("ficha_lida_em", k.ficha_lida_em) : marcar.is("ficha_lida_em", null)).select("id");
+    if (minha?.length) await completarFicha(c).catch((e) => console.error("Ficha", k.id, e));
   }));
 }
 
