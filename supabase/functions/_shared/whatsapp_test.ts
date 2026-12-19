@@ -78,6 +78,17 @@ Deno.test("ficha do imóvel", () => {
   assert(f.includes("3 quartos · 180 m²"));
 });
 
+Deno.test("com site próprio, só o link do site sai para o cliente", () => {
+  const i = {
+    codigo: "A 1", titulo: "Casa", finalidade: "venda" as const, valor: 450000, link: "https://imovon.com.br/x",
+    descricao: "✅ Quintal\nVeja em https://portal.com/1 ou www.outro.com.br\n" + "x".repeat(1200),
+  };
+  const f = fichaDoImovel(i, "https://meusite.app/");
+  assertEquals(f.match(/https?:\/\/\S+|www\.\S+/g), ["https://meusite.app/imovel/A%201"]);
+  assert(f.indexOf("meusite") < 300); // não some no corte da legenda
+  assert(fichaDoImovel(i).includes("imovon")); // sem site, como antes
+});
+
 Deno.test("outroFormatoBR: põe ou tira o 9 do celular brasileiro", () => {
   assertEquals(outroFormatoBR("556791249793"), "5567991249793");
   assertEquals(outroFormatoBR("5567993131112"), "556793131112");

@@ -155,6 +155,7 @@ Deno.test({ name: "consulta o catálogo, envia fotos e anota na ficha", ...opcoe
   ];
   await chega("procuro casa até 500 mil");
   igual(lido[0].imoveis.map((i: any) => i.codigo), ["12"]); // o inativo não aparece
+  igual([lido[0].imoveis[0].pagina, lido[0].imoveis[0].link], [undefined, undefined]); // sem site e sem vazar a origem
   igual(enviados.map((e) => e.type), ["image", "image", "text"]);
   const [f] = db.linhas("crm_clientes");
   igual([f.nome, f.telefone, f.etapa], ["Ana Souza", "(67) 98888-7777", "Imóveis apresentados"]);

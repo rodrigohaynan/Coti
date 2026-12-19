@@ -289,7 +289,7 @@ export async function atenderConversa(
     const { data: imovel } = await db.from("imoveis")
       .select("*").eq("empresa_id", canal.empresa_id).ilike("codigo", codigo).eq("ativo", true).maybeSingle();
     if (imovel) {
-      const ficha = fichaDoImovel(imovel);
+      const ficha = fichaDoImovel(imovel, empresa?.config?.site);
       const payload = imovel.foto_url
         ? payloadImagem(ev.wa_id, imovel.foto_url, ficha)
         : payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha });

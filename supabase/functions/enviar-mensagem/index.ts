@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
   const db = clienteAdmin();
   const { data: conversa } = await db
     .from("conversas")
-    .select("id, empresa_id, canal_id, status, atribuida_a, ultima_entrada_em, contatos(wa_id), canais_whatsapp(phone_number_id)")
+    .select("id, empresa_id, canal_id, status, atribuida_a, ultima_entrada_em, contatos(wa_id), canais_whatsapp(phone_number_id), empresas(config)")
     .eq("id", conversa_id)
     .maybeSingle();
   if (!conversa) return json({ erro: "Conversa não encontrada" }, 404);
@@ -57,7 +57,8 @@ Deno.serve(async (req) => {
       const { data: imovel } = await db.from("imoveis").select("*")
         .eq("id", imovel_id).eq("empresa_id", conversa.empresa_id).maybeSingle();
       if (!imovel) return json({ erro: "Imóvel não encontrado" }, 404);
-      textoHistorico = fichaDoImovel(imovel);
+      // deno-lint-ignore no-explicit-any
+      textoHistorico = fichaDoImovel(imovel, (conversa.empresas as any)?.config?.site);
       payload = imovel.foto_url
         ? payloadImagem(para, imovel.foto_url, textoHistorico)
         : payloadSaida(para, { tipo: "texto", texto: textoHistorico });

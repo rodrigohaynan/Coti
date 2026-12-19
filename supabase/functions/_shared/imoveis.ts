@@ -28,8 +28,21 @@ export const semPrecoAntigo = (descricao: string | null | undefined) =>
     !/^[^\p{L}\d]*(valor|preço)(\s+(de venda|do imóvel|à vista|total))?\s*:?\s*R\$\s*[\d.,]+(\s*mil)?[^\p{L}\d]*$/iu.test(l)
   ).join("\n").trim();
 
-/** Ficha do imóvel em texto de WhatsApp (negrito com *asteriscos*). */
-export function fichaDoImovel(i: Imovel): string {
+/** Endereço do imóvel no site da própria empresa (config.site), ou null se ela não tem site. */
+export function paginaDoImovel(site: unknown, codigo: string): string | null {
+  const s = String(site ?? "").trim().replace(/\/+$/, "");
+  return /^https:\/\/[^\s/]+/.test(s) ? `${s}/imovel/${encodeURIComponent(codigo)}` : null;
+}
+const semLinks = (t: string) => t.replace(/(https?:\/\/|www\.)\S+/gi, "").replace(/[ \t]+$/gm, "");
+
+/**
+ * Ficha do imóvel em texto de WhatsApp (negrito com *asteriscos*).
+ * Com site próprio, o cliente recebe só a página do site: o link de origem
+ * serve para importar e não sai daqui.
+ */
+export function fichaDoImovel(i: Imovel, site?: unknown): string {
+  const pagina = paginaDoImovel(site, i.codigo);
+  const descricao = i.descricao && (i.valor ? semPrecoAntigo(i.descricao) : i.descricao);
   const valor = formatarValor(i.valor);
   const local = [i.bairro, i.cidade].filter(Boolean).join(" – ");
   const linhas = [
@@ -39,8 +52,9 @@ export function fichaDoImovel(i: Imovel): string {
     valor ? `💰 ${valor}${i.finalidade === "aluguel" ? "/mês" : ""}` : null,
     [i.quartos ? `${i.quartos} quarto${i.quartos > 1 ? "s" : ""}` : null, i.area_m2 ? `${Number(i.area_m2)} m²` : null]
       .filter(Boolean).join(" · ") || null,
-    i.descricao ? `\n${valor ? semPrecoAntigo(i.descricao) : i.descricao}` : null,
-    i.link ? `\n🔗 Mais fotos: ${i.link}` : null,
+    pagina ? `🔗 Fotos e detalhes: ${pagina}` : null, // antes da descrição: a legenda da foto é cortada em 1024
+    descricao ? `\n${pagina ? semLinks(descricao) : descricao}` : null,
+    !pagina && i.link ? `\n🔗 Mais fotos: ${i.link}` : null,
   ];
   return linhas.filter((l) => l !== null && l !== "").join("\n");
 }
