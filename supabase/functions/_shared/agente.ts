@@ -53,6 +53,8 @@ interface Agenda {
   hours: string[];
   weekend: boolean;
   duration: number;
+  /** Dias sem visita (serviço, viagem): de "from" a "to", inclusive. */
+  blocked?: { from: string; to: string; note?: string }[];
 }
 const AGENDA_PADRAO: Agenda = {
   zone: "America/Campo_Grande",
@@ -85,6 +87,8 @@ export function horariosLivres(
   hoje: { dia: string; hora: string },
 ): string[] {
   if (dia < hoje.dia || (!agenda.weekend && [0, 6].includes(diaSemana(dia)))) return [];
+  // O motivo do bloqueio é do corretor e não vai para a IA
+  if ((agenda.blocked ?? []).some((b) => b?.from <= dia && dia <= (b.to || b.from))) return [];
   const ocupados = visitas.filter((v) => v.data === dia && v.status !== "Cancelada")
     .map((v) => [minutos(v.hora), minutos(v.hora) + (v.duracao || 60)]);
   return agenda.hours.filter((h) => {

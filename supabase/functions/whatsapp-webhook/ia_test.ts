@@ -356,6 +356,8 @@ Deno.test("partes puras: turnos, balões, agenda e instruções", () => {
   igual(horariosLivres(ag, [], "2026-12-19", { dia: "2026-12-17", hora: "08:00" }), []); // sábado
   igual(horariosLivres(ag, [{ data: "2026-12-18", hora: "10:00" }], "2026-12-18", { dia: "2026-12-17", hora: "08:00" }), ["09:00"]);
   igual(horariosLivres(ag, [], "2026-12-17", { dia: "2026-12-17", hora: "09:30" }), ["10:30"]);
+  const bloq = { ...ag, blocked: [{ from: "2026-12-21", to: "2026-12-23", note: "Viagem" }, { from: "2026-12-28", to: "2026-12-28" }] };
+  igual(["2026-12-21", "2026-12-23", "2026-12-24", "2026-12-28"].map((d) => horariosLivres(bloq, [], d, { dia: "2026-12-17", hora: "08:00" }).length), [0, 0, 2, 0]);
   assert(instrucoes({ id: "e", nome: "x" }).includes("assistente virtual de Rodrigo Amaral"));
 });
 
