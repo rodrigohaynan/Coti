@@ -67,7 +67,7 @@ export async function acharCidade(token: string, cidade: string, uf: string): Pr
 
 const PRECISA = ["ads_management", "pages_show_list", "pages_read_engagement"];
 const DESTINOS = ["direct", "whatsapp", "site"] as const;
-const POSICOES: Record<string, string[]> = { feed: ["stream", "profile_feed", "explore"], story: ["story", "reels"] };
+const POSICOES: Record<string, string[]> = { feed: ["stream", "profile_feed", "explore_home"], story: ["story", "reels"] };
 
 async function conectar(db: SupabaseClient, empresa: string, corpo: Qualquer): Promise<Saida> {
   let token = String(corpo.token ?? "").trim();
