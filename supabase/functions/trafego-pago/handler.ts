@@ -1,5 +1,5 @@
 // Tráfego pago: cria campanha, conjunto e anúncio na Meta, sempre PAUSADOS.
-// Quem liga o anúncio (e começa a gastar) é a pessoa, no Gerenciador de Anúncios.
+// Só começa a gastar quando a pessoa confirma "Colocar no ar" (ação ligar) ou liga no Gerenciador.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { paginaDoImovel } from "../_shared/imoveis.ts";
 import { tokenLongo } from "../_shared/whatsapp.ts";
@@ -210,13 +210,40 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
     const anuncio = (await meta(`${act}/ads`, token, { name: nome, adset_id: conjunto, creative: { creative_id: id }, status: "PAUSED" })).id;
 
     const resumo = { destino: c.destino, diaria: c.diaria, dias: c.dias, raio: c.raio, cidade: cidade.name, formato: c.publicacao_id ? "publicacao" : c.formato };
-    await db.from("trafego_anuncios").insert({ empresa_id: empresa, imovel_id: imovel.id, conta_id: d.conta_id, campanha_id: campanha, conjunto_id: conjunto, anuncio_id: anuncio, resumo });
-    return ok({ campanha_id: campanha, link: gerenciador(d.conta_id, campanha), resumo });
+    const id_ = crypto.randomUUID();
+    await db.from("trafego_anuncios").insert({ id: id_, empresa_id: empresa, imovel_id: imovel.id, conta_id: d.conta_id, campanha_id: campanha, conjunto_id: conjunto, anuncio_id: anuncio, resumo });
+    return ok({ id: id_, campanha_id: campanha, link: gerenciador(d.conta_id, campanha), resumo });
   } catch (e) {
     // Nada pela metade no Gerenciador: apagar a campanha apaga o que está dentro dela
     if (campanha) await meta(campanha, token, undefined, "DELETE").catch(() => console.error("campanha incompleta não apagada", campanha));
     throw e;
   }
+}
+const fimDe = (a: Qualquer) => a.resumo?.fim ?? new Date(Date.parse(a.criado_em) + (a.resumo?.dias ?? 0) * 86400000).toISOString();
+const gravarResumo = (db: SupabaseClient, a: Qualquer, extra: Qualquer) => db.from("trafego_anuncios").update({ resumo: { ...a.resumo, ...extra } }).eq("id", a.id);
+
+/** Coloca no ar. Na primeira vez, os dias contratados começam a contar agora. */
+async function ligar(db: SupabaseClient, linha: Qualquer, a: Qualquer): Promise<Saida> {
+  const token = linha.access_token;
+  const aviso = await alerta(linha);
+  if (aviso) return falha(400, "conta", aviso);
+  // Já rodou? Então vale o prazo que estava valendo, para não gastar além do combinado
+  const { insights } = await meta(`${a.anuncio_id}?fields=${encodeURIComponent("insights.date_preset(maximum){spend}")}`, token);
+  const jaRodou = !!a.resumo?.ligado_em || Number(insights?.data?.[0]?.spend ?? 0) > 0;
+  const fim = jaRodou ? fimDe(a) : new Date(Date.now() + a.resumo.dias * 86400000).toISOString();
+  if (Date.parse(fim) <= Date.now()) return falha(400, "terminou", "O período deste anúncio já terminou. Envie um novo pelo imóvel.");
+  // A campanha é a última: se algo falhar antes, nada vai ao ar
+  await meta(a.conjunto_id, token, { status: "ACTIVE", ...(jaRodou ? {} : { end_time: fim }) });
+  await meta(a.anuncio_id, token, { status: "ACTIVE" });
+  await meta(a.campanha_id, token, { status: "ACTIVE" });
+  await gravarResumo(db, a, { fim, ligado_em: a.resumo?.ligado_em ?? new Date().toISOString() });
+  return ok({ fim });
+}
+async function pausar(db: SupabaseClient, linha: Qualquer, a: Qualquer): Promise<Saida> {
+  await meta(a.campanha_id, linha.access_token, { status: "PAUSED" });
+  // Pode ter sido ligado no Gerenciador: marca como já usado para não ganhar prazo novo
+  if (!a.resumo?.ligado_em) await gravarResumo(db, a, { fim: fimDe(a), ligado_em: new Date().toISOString() });
+  return ok({ ok: true });
 }
 export const gerenciador = (conta: string, campanha: string) =>
   `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${conta}&selected_campaign_ids=${campanha}`;
@@ -264,7 +291,7 @@ async function enviados(db: SupabaseClient, empresa: string, linha: Qualquer) {
       const m = vivo[a.anuncio_id], i = m?.insights?.data?.[0];
       const conversas = i?.actions?.find((x: Qualquer) => x.action_type === "onsite_conversion.messaging_conversation_started_7d")?.value;
       return {
-        imovel_id: a.imovel_id, criado_em: a.criado_em, resumo: a.resumo, link: gerenciador(a.conta_id, a.campanha_id),
+        id: a.id, fim: a.resumo?.ligado_em ? fimDe(a) : null, imovel_id: a.imovel_id, criado_em: a.criado_em, resumo: a.resumo, link: gerenciador(a.conta_id, a.campanha_id),
         situacao: m ? SITUACAO[m.effective_status] ?? m.effective_status : null,
         gasto: Number(i?.spend ?? 0), alcance: Number(i?.reach ?? 0), cliques: Number(i?.inline_link_clicks ?? 0), conversas: Number(conversas ?? 0),
       };
@@ -293,6 +320,11 @@ export async function tratar(db: SupabaseClient, papel: string | null, corpo: Qu
       return ok({
         publicacoes: ((data ?? []) as Qualquer[]).map((m) => ({ id: m.id, legenda: String(m.caption ?? "").slice(0, 120), imagem: m.thumbnail_url ?? m.media_url ?? null, quando: m.timestamp })),
       });
+    }
+    if (corpo.acao === "ligar" || corpo.acao === "pausar") {
+      const { data: a } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).eq("id", String(corpo.id ?? "")).maybeSingle();
+      if (!a) return falha(404, "anuncio", "Anúncio não encontrado.");
+      return await (corpo.acao === "ligar" ? ligar : pausar)(db, linha, a);
     }
     if (corpo.acao === "criar") return await criar(db, empresa, linha, corpo);
     return falha(400, "acao", "Ação desconhecida.");

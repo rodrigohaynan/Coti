@@ -121,3 +121,35 @@ Deno.test("tráfego: avisa o que impede a conta de veicular", () => {
   assert(alertaDaConta({ ...boa, account_status: 3 })!.includes("pagamento pendente"));
   assert(alertaDaConta({ ...boa, funding_source: undefined })!.includes("forma de pagamento"));
 });
+
+Deno.test({ name: "tráfego: coloca no ar com a campanha por último e não estica o prazo de quem já rodou", ...opcoes, fn: async () => {
+  const db = banco();
+  db.linhas("trafego_anuncios").push({ id: "a1", empresa_id: "emp", conta_id: "77", campanha_id: "cp", conjunto_id: "cj", anuncio_id: "an", resumo: { dias: 5 }, criado_em: new Date(Date.now() - 2 * 86400000).toISOString() });
+  let conta: any = { account_status: 1, funding_source: "1" }, gasto = "0";
+  const meta = (c: string, b: any) => (c.startsWith("act_") ? conta : c === "an" && !b ? { insights: { data: [{ spend: gasto }] } } : {});
+  const pedir = (acao: string, id = "a1", papel = "dono") => tratar(db as any, papel, { empresa_id: "emp", acao, id });
+  await comMeta(meta, async (p) => {
+    const escritos = () => p.filter((x) => x.metodo === "POST").map((x) => [x.caminho, x.corpo.status]);
+    igual((await pedir("ligar", "a1", "atendente")).status, 403);
+    igual((await pedir("ligar", "outro")).status, 404);
+    conta = { account_status: 1, is_prepay_account: true, spend_cap: "10", amount_spent: "10" };
+    igual((await pedir("ligar")).dados.erro, "conta");
+    igual(escritos(), []);
+    conta = { account_status: 1, funding_source: "1" };
+    const r = await pedir("ligar");
+    igual(escritos(), [["cj", "ACTIVE"], ["an", "ACTIVE"], ["cp", "ACTIVE"]]);
+    assert(Math.abs(Date.parse(r.dados.fim) - Date.now() - 5 * 86400000) < 5000); // 5 dias a partir de agora
+    p.length = 0;
+    igual((await pedir("pausar")).status, 200);
+    igual(escritos(), [["cp", "PAUSED"]]);
+    const de_novo = await pedir("ligar");
+    igual(de_novo.dados.fim, r.dados.fim);
+    assert(!p.some((x) => x.corpo?.end_time));
+    // Ligado pelo Gerenciador: já gastou, então vale o prazo original
+    db.linhas("trafego_anuncios")[0].resumo = { dias: 5 };
+    gasto = "12.5";
+    assert(Math.abs(Date.parse((await pedir("ligar")).dados.fim) - Date.now() - 3 * 86400000) < 5000);
+    db.linhas("trafego_anuncios")[0].resumo = { dias: 1 };
+    igual((await pedir("ligar")).dados.erro, "terminou");
+  });
+} });
