@@ -1,0 +1,281 @@
+// Tráfego pago: cria campanha, conjunto e anúncio na Meta, sempre PAUSADOS.
+// Quem liga o anúncio (e começa a gastar) é a pessoa, no Gerenciador de Anúncios.
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { paginaDoImovel } from "../_shared/imoveis.ts";
+import { tokenLongo } from "../_shared/whatsapp.ts";
+
+// deno-lint-ignore no-explicit-any
+type Qualquer = any;
+type Saida = { status: number; dados: Qualquer };
+const ok = (dados: Qualquer): Saida => ({ status: 200, dados });
+const falha = (status: number, erro: string, mensagem: string, extra: Qualquer = {}): Saida => ({ status, dados: { erro, mensagem, ...extra } });
+
+// A API de anúncios aposenta versões mais rápido que a do WhatsApp
+const GRAPH = () => `${Deno.env.get("WA_GRAPH_BASE") ?? "https://graph.facebook.com"}/${Deno.env.get("ADS_GRAPH_VERSION") ?? "v26.0"}`;
+
+export class ErroMeta extends Error {
+  constructor(message: string, public codigo = 0, public sub = 0) {
+    super(message);
+  }
+}
+async function meta(caminho: string, token: string, dados?: Qualquer, metodo = dados ? "POST" : "GET"): Promise<Qualquer> {
+  const r = await fetch(`${GRAPH()}/${caminho}`, {
+    method: metodo,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    ...(dados ? { body: JSON.stringify(dados) } : {}),
+    signal: AbortSignal.timeout(40000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok && !j.error) return j;
+  const e = j.error ?? {};
+  throw new ErroMeta([e.error_user_title, e.error_user_msg ?? e.message].filter(Boolean).join(": ") || `Erro HTTP ${r.status}`, e.code, e.error_subcode);
+}
+
+/** Traduz os erros mais comuns em algo que dá para resolver. */
+export function explicar(e: unknown): { erro: string; mensagem: string } {
+  const m = e instanceof ErroMeta ? e : new ErroMeta(String((e as Error)?.message ?? e));
+  if (m.sub === 1885183 || /development mode|modo de desenvolvimento/i.test(m.message)) {
+    return { erro: "app_dev", mensagem: "A Meta não deixa criar arte nova enquanto o seu app está em modo de desenvolvimento. Publique a arte no Instagram e use a opção “Publicação do Instagram”." };
+  }
+  if ([102, 190].includes(m.codigo)) return { erro: "token", mensagem: "A Meta não aceitou o acesso: o token venceu ou não foi copiado inteiro. Conecte de novo em Integrações." };
+  if ([10, 200, 294].includes(m.codigo) || (m.codigo >= 200 && m.codigo < 300)) {
+    return { erro: "permissao", mensagem: `O token não tem permissão para isso. Gere outro com as permissões pedidas em Integrações. (${m.message})` };
+  }
+  if ([4, 17, 32, 613].includes(m.codigo) || m.codigo === 80004) return { erro: "limite", mensagem: "A Meta pediu para esperar um pouco. Tente de novo em alguns minutos." };
+  if (/beneficiary|payer|benefici|pagador/i.test(m.message)) {
+    return { erro: "beneficiario", mensagem: "A Meta pede quem paga e quem se beneficia dos anúncios no Brasil. Defina isso nas configurações da conta, no Gerenciador, e tente de novo." };
+  }
+  return { erro: "meta", mensagem: `A Meta recusou: ${m.message}` };
+}
+
+const ESTADOS: Record<string, string> = {
+  AC: "Acre", AL: "Alagoas", AP: "Amapa", AM: "Amazonas", BA: "Bahia", CE: "Ceara", DF: "Distrito Federal", ES: "Espirito Santo", GO: "Goias",
+  MA: "Maranhao", MT: "Mato Grosso", MS: "Mato Grosso do Sul", MG: "Minas Gerais", PA: "Para", PB: "Paraiba", PR: "Parana", PE: "Pernambuco", PI: "Piaui",
+  RJ: "Rio de Janeiro", RN: "Rio Grande do Norte", RS: "Rio Grande do Sul", RO: "Rondonia", RR: "Roraima", SC: "Santa Catarina", SP: "Sao Paulo", SE: "Sergipe", TO: "Tocantins",
+};
+const simples = (t: unknown) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\(.*?\)|\bstate of\b|\bestado d[eoa]\b/g, "").trim();
+
+/** Acha a cidade certa: há mais de uma Campo Grande no Brasil, por isso o estado precisa bater. */
+export async function acharCidade(token: string, cidade: string, uf: string): Promise<{ key: string; name: string } | null> {
+  const q = new URLSearchParams({ type: "adgeolocation", location_types: '["city"]', country_code: "BR", q: cidade, limit: "50" });
+  const { data } = await meta(`search?${q}`, token);
+  const estado = simples(ESTADOS[uf.toUpperCase()]);
+  const achou = ((data ?? []) as Qualquer[]).filter((c) => simples(c.name) === simples(cidade) && (!c.country_code || c.country_code === "BR"));
+  const certo = achou.find((c) => estado && simples(c.region) === estado);
+  return certo ? { key: String(certo.key), name: certo.name } : null;
+}
+
+const PRECISA = ["ads_management", "pages_show_list", "pages_read_engagement"];
+const DESTINOS = ["direct", "whatsapp", "site"] as const;
+const POSICOES: Record<string, string[]> = { feed: ["stream", "profile_feed", "explore"], story: ["story", "reels"] };
+
+async function conectar(db: SupabaseClient, empresa: string, corpo: Qualquer): Promise<Saida> {
+  let token = String(corpo.token ?? "").trim();
+  let expira: string | null = null;
+  if (!token) return falha(400, "token", "Cole o token da Meta.");
+  const longo = await tokenLongo(token);
+  token = longo.token;
+  expira = longo.expiraEm;
+
+  // Se a Meta não listar as permissões, segue: as próximas consultas acusam o que faltar
+  const { data: permissoes } = await meta("me/permissions", token).catch((e) => {
+    if (e instanceof ErroMeta && [102, 190].includes(e.codigo)) throw e;
+    return { data: null };
+  });
+  const tem = new Set(((permissoes ?? []) as Qualquer[]).filter((p) => p.status === "granted").map((p) => p.permission));
+  const falta = permissoes?.length ? PRECISA.filter((p) => !tem.has(p)) : [];
+  if (falta.length) return falha(400, "permissao", `Faltou marcar no token: ${falta.join(", ")}.`);
+
+  const { data: contas } = await meta("me/adaccounts?fields=account_id,name,currency,account_status&limit=50", token);
+  const { data: paginas } = await meta("me/accounts?fields=id,name,instagram_business_account{id,username}&limit=50", token);
+  if (!contas?.length) return falha(400, "conta", "Esse acesso não enxerga nenhuma conta de anúncios. Dê a ele acesso à sua conta e gere o token de novo.");
+  const comInsta = ((paginas ?? []) as Qualquer[]).filter((p) => p.instagram_business_account?.id);
+  if (!comInsta.length) return falha(400, "pagina", "Não achei uma Página do Facebook ligada ao seu Instagram. Ligue as duas e dê acesso à Página.");
+
+  // O Instagram já usado no CRM decide a Página; o resto a pessoa escolhe
+  const { data: canais } = await db.from("canais_whatsapp").select("numero_exibicao").eq("empresa_id", empresa).eq("tipo", "instagram").eq("ativo", true).limit(1);
+  const arroba = String(canais?.[0]?.numero_exibicao ?? "").replace("@", "").toLowerCase();
+  const escolher = (lista: Qualquer[], id: unknown, chave: string) => (id ? lista.find((x) => String(x[chave]) === String(id)) : lista.length === 1 ? lista[0] : undefined);
+  const conta = escolher(contas, corpo.conta_id, "account_id");
+  const pagina = escolher(comInsta, corpo.pagina_id, "id") ?? (corpo.pagina_id ? undefined : comInsta.find((p) => arroba && p.instagram_business_account.username?.toLowerCase() === arroba));
+  if (!conta || !pagina) {
+    return ok({
+      escolher: {
+        contas: contas.map((c: Qualquer) => ({ id: c.account_id, nome: c.name })),
+        paginas: comInsta.map((p) => ({ id: p.id, nome: `${p.name} (@${p.instagram_business_account.username})` })),
+        pagina_id: pagina?.id ?? null,
+      },
+    });
+  }
+  const dados = {
+    conta_id: String(conta.account_id), conta: conta.name, moeda: conta.currency, pagina_id: String(pagina.id), pagina: pagina.name,
+    instagram_id: String(pagina.instagram_business_account.id), instagram: pagina.instagram_business_account.username,
+  };
+  const { error } = await db.from("trafego_contas").upsert({ empresa_id: empresa, access_token: token, dados, expira_em: expira, atualizado_em: new Date().toISOString() }, { onConflict: "empresa_id" });
+  if (error) return falha(500, "banco", "Não consegui salvar a conexão.");
+  return ok({ conta: dados, expira_em: expira });
+}
+
+const reais = (v: number) => Math.round(v * 100);
+
+export function validar(c: Qualquer): string | null {
+  if (!DESTINOS.includes(c.destino)) return "Escolha para onde o anúncio leva.";
+  if (!(c.diaria >= 6 && c.diaria <= 1000)) return "O valor por dia precisa ficar entre R$ 6 e R$ 1.000.";
+  if (!(Number.isInteger(c.dias) && c.dias >= 1 && c.dias <= 60)) return "Escolha de 1 a 60 dias.";
+  if (!(Number.isInteger(c.idade_min) && c.idade_min >= 18 && c.idade_min <= 65)) return "A idade mínima vai de 18 a 65 anos.";
+  if (![0, 20, 40, 80].includes(c.raio)) return "Escolha a região do anúncio.";
+  if (!c.publicacao_id && !c.imagem) return "Falta a imagem do anúncio.";
+  if (c.publicacao_id && !/^\d{5,30}$/.test(c.publicacao_id)) return "Escolha uma publicação do Instagram.";
+  if (c.imagem && (c.imagem.length > 9_000_000 || !/^[A-Za-z0-9+/=]+$/.test(c.imagem))) return "A imagem do anúncio não é válida.";
+  return null;
+}
+
+async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo: Qualquer): Promise<Saida> {
+  const c = {
+    destino: String(corpo.destino ?? ""), diaria: Number(corpo.diaria), dias: Number(corpo.dias), idade_min: Number(corpo.idade_min ?? 25), raio: Number(corpo.raio ?? 0),
+    formato: corpo.formato === "story" ? "story" : "feed", legenda: String(corpo.legenda ?? "").trim().slice(0, 2200), titulo: String(corpo.titulo ?? "").trim().slice(0, 90),
+    imagem: String(corpo.imagem ?? ""), publicacao_id: String(corpo.publicacao_id ?? ""),
+  };
+  const errado = validar(c);
+  if (errado) return falha(400, "dados", errado);
+  const { data: imovel } = await db.from("imoveis").select("id, codigo, titulo, cidade, uf").eq("empresa_id", empresa).eq("id", String(corpo.imovel_id ?? "")).maybeSingle();
+  if (!imovel) return falha(404, "imovel", "Imóvel não encontrado.");
+  const { data: emp } = await db.from("empresas").select("config").eq("id", empresa).maybeSingle();
+  const pagina = paginaDoImovel(emp?.config?.site, imovel.codigo);
+  if (c.destino === "site" && !pagina) return falha(400, "site", "Este imóvel ainda não tem página no site.");
+
+  const token = linha.access_token, d = linha.dados, act = `act_${d.conta_id}`;
+  if (d.moeda !== "BRL") return falha(400, "moeda", `Sua conta de anúncios usa ${d.moeda}. Por aqui só funciona com conta em reais.`);
+  const cidade = await acharCidade(token, imovel.cidade ?? "", imovel.uf || "MS");
+  if (!cidade) return falha(400, "cidade", `A Meta não reconheceu a cidade “${imovel.cidade ?? ""}”. Confira a cidade no cadastro do imóvel.`);
+
+  const nome = `Imóvel ${imovel.codigo} · ${imovel.titulo ?? ""}`.slice(0, 120);
+  const conversa = c.destino !== "site";
+  const pergunta = `Olá! Tenho interesse no imóvel código ${imovel.codigo}.`;
+  const link = c.destino === "site" ? pagina! : c.destino === "whatsapp" ? "https://api.whatsapp.com/send" : "https://www.instagram.com";
+  const botao = c.destino === "site"
+    ? { type: "LEARN_MORE", value: { link } }
+    : c.destino === "whatsapp"
+    ? { type: "WHATSAPP_MESSAGE", value: { app_destination: "WHATSAPP", link } }
+    : { type: "INSTAGRAM_MESSAGE", value: { app_destination: "INSTAGRAM_DIRECT", link } };
+  // O cliente toca e a conversa já começa com o código do imóvel
+  const boasVindas = {
+    type: "VISUAL_EDITOR", version: 2, landing_screen_type: "welcome_message", media_type: "text",
+    text_format: c.destino === "whatsapp"
+      ? { customer_action_type: "autofill_message", message: { text: "Olá! Que bom ter você aqui.", autofill_message: { content: pergunta } } }
+      : { customer_action_type: "ice_breakers", message: { text: "Olá! Que bom ter você aqui.", ice_breakers: [{ title: pergunta.slice(0, 80) }], quick_replies: [] } },
+  };
+
+  let campanha = "";
+  try {
+    let hash = "";
+    if (!c.publicacao_id) {
+      const { images } = await meta(`${act}/adimages`, token, { bytes: c.imagem });
+      hash = (Object.values(images ?? {})[0] as Qualquer)?.hash;
+      if (!hash) throw new ErroMeta("a imagem não foi aceita.");
+    }
+    campanha = (await meta(`${act}/campaigns`, token, {
+      name: nome, objective: conversa ? "OUTCOME_ENGAGEMENT" : "OUTCOME_TRAFFIC", status: "PAUSED", special_ad_categories: [], is_adset_budget_sharing_enabled: false,
+    })).id;
+    const local: Qualquer = { key: cidade.key, ...(c.raio ? { radius: c.raio, distance_unit: "kilometer" } : {}) };
+    const conjunto = (await meta(`${act}/adsets`, token, {
+      name: `${cidade.name}${c.raio ? ` + ${c.raio} km` : ""} · ${c.idade_min}+`,
+      campaign_id: campanha, status: "PAUSED", billing_event: "IMPRESSIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+      optimization_goal: conversa ? "CONVERSATIONS" : "LINK_CLICKS",
+      destination_type: c.destino === "site" ? "WEBSITE" : c.destino === "whatsapp" ? "WHATSAPP" : "INSTAGRAM_DIRECT",
+      promoted_object: { page_id: d.pagina_id },
+      daily_budget: reais(c.diaria),
+      end_time: new Date(Date.now() + c.dias * 86400000).toISOString(),
+      targeting: {
+        geo_locations: { cities: [local], location_types: ["home", "recent"] }, age_min: c.idade_min, age_max: 65,
+        publisher_platforms: ["instagram"], ...(c.publicacao_id ? {} : { instagram_positions: POSICOES[c.formato] }),
+        targeting_automation: { advantage_audience: 0 },
+      },
+    })).id;
+    const criativo = async (comBoasVindas: boolean) =>
+      (await meta(`${act}/adcreatives`, token, c.publicacao_id
+        ? { name: nome, object_id: d.pagina_id, instagram_user_id: d.instagram_id, source_instagram_media_id: c.publicacao_id, call_to_action: botao }
+        : {
+          name: nome,
+          object_story_spec: {
+            page_id: d.pagina_id, instagram_user_id: d.instagram_id,
+            link_data: { message: c.legenda, name: c.titulo || imovel.titulo, link, image_hash: hash, call_to_action: botao, ...(comBoasVindas ? { page_welcome_message: boasVindas } : {}) },
+          },
+        })).id;
+    const id = await criativo(conversa).catch((e) => {
+      // A saudação pronta é um extra: se a Meta não gostar dela, o anúncio segue sem
+      if (conversa && !c.publicacao_id && /welcome|greeting|sauda|boas-vindas/i.test(String(e?.message))) return criativo(false);
+      throw e;
+    });
+    const anuncio = (await meta(`${act}/ads`, token, { name: nome, adset_id: conjunto, creative: { creative_id: id }, status: "PAUSED" })).id;
+
+    const resumo = { destino: c.destino, diaria: c.diaria, dias: c.dias, raio: c.raio, cidade: cidade.name, formato: c.publicacao_id ? "publicacao" : c.formato };
+    await db.from("trafego_anuncios").insert({ empresa_id: empresa, imovel_id: imovel.id, conta_id: d.conta_id, campanha_id: campanha, conjunto_id: conjunto, anuncio_id: anuncio, resumo });
+    return ok({ campanha_id: campanha, link: gerenciador(d.conta_id, campanha), resumo });
+  } catch (e) {
+    // Nada pela metade no Gerenciador: apagar a campanha apaga o que está dentro dela
+    if (campanha) await meta(campanha, token, undefined, "DELETE").catch(() => console.error("campanha incompleta não apagada", campanha));
+    throw e;
+  }
+}
+export const gerenciador = (conta: string, campanha: string) =>
+  `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${conta}&selected_campaign_ids=${campanha}`;
+
+const SITUACAO: Record<string, string> = {
+  ACTIVE: "No ar", PAUSED: "Pausado", CAMPAIGN_PAUSED: "Pausado", ADSET_PAUSED: "Pausado", PENDING_REVIEW: "Em análise", IN_PROCESS: "Em análise", PREAPPROVED: "Em análise",
+  DISAPPROVED: "Reprovado", WITH_ISSUES: "Com problema", PENDING_BILLING_INFO: "Falta pagamento", ARCHIVED: "Arquivado", DELETED: "Apagado",
+};
+async function enviados(db: SupabaseClient, empresa: string, linha: Qualquer) {
+  const { data } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).order("criado_em", { ascending: false }).limit(25);
+  const lista = (data ?? []) as Qualquer[];
+  let vivo: Qualquer = {}, erro: Qualquer = null;
+  if (lista.length) {
+    try {
+      const campos = "effective_status,insights.date_preset(maximum){spend,reach,inline_link_clicks,actions}";
+      vivo = await meta(`?ids=${lista.map((a) => a.anuncio_id).join(",")}&fields=${encodeURIComponent(campos)}`, linha.access_token);
+    } catch (e) {
+      erro = explicar(e);
+    }
+  }
+  return {
+    erro,
+    anuncios: lista.map((a) => {
+      const m = vivo[a.anuncio_id], i = m?.insights?.data?.[0];
+      const conversas = i?.actions?.find((x: Qualquer) => x.action_type === "onsite_conversion.messaging_conversation_started_7d")?.value;
+      return {
+        imovel_id: a.imovel_id, criado_em: a.criado_em, resumo: a.resumo, link: gerenciador(a.conta_id, a.campanha_id),
+        situacao: m ? SITUACAO[m.effective_status] ?? m.effective_status : null,
+        gasto: Number(i?.spend ?? 0), alcance: Number(i?.reach ?? 0), cliques: Number(i?.inline_link_clicks ?? 0), conversas: Number(conversas ?? 0),
+      };
+    }),
+  };
+}
+
+export async function tratar(db: SupabaseClient, papel: string | null, corpo: Qualquer): Promise<Saida> {
+  if (papel !== "dono" && papel !== "admin") return falha(403, "sem_acesso", "Só o dono ou um administrador cuida do tráfego pago.");
+  const empresa = String(corpo.empresa_id);
+  try {
+    if (corpo.acao === "conectar") return await conectar(db, empresa, corpo);
+    if (corpo.acao === "desconectar") {
+      await db.from("trafego_contas").delete().eq("empresa_id", empresa);
+      return ok({ ok: true });
+    }
+    const { data: linha } = await db.from("trafego_contas").select("*").eq("empresa_id", empresa).maybeSingle();
+    if (corpo.acao === "situacao") {
+      return ok(linha ? { conta: linha.dados, expira_em: linha.expira_em, ...(await enviados(db, empresa, linha)) } : { conta: null, anuncios: [] });
+    }
+    if (!linha) return falha(409, "sem_conta", "Conecte a conta de anúncios em Integrações.");
+    if (corpo.acao === "publicacoes") {
+      const { data } = await meta(`${linha.dados.instagram_id}/media?fields=id,caption,media_type,media_url,thumbnail_url,timestamp&limit=18`, linha.access_token);
+      return ok({
+        publicacoes: ((data ?? []) as Qualquer[]).map((m) => ({ id: m.id, legenda: String(m.caption ?? "").slice(0, 120), imagem: m.thumbnail_url ?? m.media_url ?? null, quando: m.timestamp })),
+      });
+    }
+    if (corpo.acao === "criar") return await criar(db, empresa, linha, corpo);
+    return falha(400, "acao", "Ação desconhecida.");
+  } catch (e) {
+    const x = explicar(e);
+    console.error("trafego", corpo.acao, (e as ErroMeta).codigo ?? "", (e as ErroMeta).sub ?? "", (e as Error).message);
+    return falha(400, x.erro, x.mensagem);
+  }
+}

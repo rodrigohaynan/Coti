@@ -1,0 +1,114 @@
+// deno-lint-ignore-file no-explicit-any
+import { deepStrictEqual as igual, ok as assert } from "node:assert";
+import { BancoFalso } from "../_shared/teste/banco_falso.ts";
+Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
+const { tratar } = await import("./handler.ts");
+
+const opcoes = { sanitizeOps: false, sanitizeResources: false };
+/** Meta de mentira: guarda o que foi pedido e responde pelo fim do caminho. */
+async function comMeta(respostas: (caminho: string, corpo: any, metodo: string) => any, fn: (pedidos: any[]) => Promise<void>) {
+  const pedidos: any[] = [], original = globalThis.fetch;
+  globalThis.fetch = (async (url: any, init: any = {}) => {
+    const caminho = String(url).replace(/^https:\/\/graph\.teste\/v[\d.]+\//, "").split("?")[0], corpo = init.body ? JSON.parse(init.body) : null, metodo = init.method ?? "GET";
+    pedidos.push({ metodo, caminho, corpo });
+    const r = respostas(caminho, corpo, metodo);
+    return r?.error ? Response.json(r, { status: 400 }) : Response.json(r ?? {});
+  }) as any;
+  try {
+    await fn(pedidos);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+const banco = () => {
+  const db = new BancoFalso();
+  db.linhas("empresas").push({ id: "emp", config: { site: "https://site.com.br" } });
+  db.linhas("imoveis").push({ id: "im1", empresa_id: "emp", codigo: "118", titulo: "Casa com 2 suítes", cidade: "Campo Grande", uf: "MS" });
+  db.linhas("trafego_contas").push({ empresa_id: "emp", access_token: "tok", dados: { conta_id: "77", moeda: "BRL", pagina_id: "55", instagram_id: "99" } });
+  return db;
+};
+const cidades = { data: [{ key: "1", name: "Campo Grande", region: "Rio Grande do Norte", country_code: "BR" }, { key: "2", name: "Campo Grande", region: "Mato Grosso do Sul", country_code: "BR" }] };
+const normal = (c: string): any => {
+  if (c === "search") return cidades;
+  if (c.endsWith("adimages")) return { images: { bytes: { hash: "abc" } } };
+  return { id: c.split("/").pop() + "1" };
+};
+const pedido = { empresa_id: "emp", acao: "criar", imovel_id: "im1", destino: "direct", diaria: 20, dias: 7, idade_min: 25, raio: 0, formato: "feed", legenda: "Oi", titulo: "Casa", imagem: "QUJD" };
+
+Deno.test({ name: "tráfego: cria tudo pausado, na cidade do estado certo e só no Instagram", ...opcoes, fn: async () => {
+  const db = banco();
+  await comMeta(normal, async (p) => {
+    igual((await tratar(db as any, "atendente", pedido)).status, 403);
+    igual((await tratar(db as any, "dono", { ...pedido, diaria: 2 })).dados.erro, "dados");
+    igual((await tratar(db as any, "dono", { ...pedido, dias: 90 })).dados.erro, "dados");
+    igual((await tratar(db as any, "dono", { ...pedido, imovel_id: "outro" })).status, 404);
+    igual(p.length, 0);
+    const r = await tratar(db as any, "dono", pedido);
+    igual(r.status, 200);
+    const de = (fim: string) => p.find((x) => x.caminho.endsWith(fim)).corpo;
+    igual([de("campaigns").status, de("adsets").status, de("/ads").status], ["PAUSED", "PAUSED", "PAUSED"]);
+    igual(de("adsets").targeting.geo_locations.cities, [{ key: "2" }]);
+    igual(de("adsets").targeting.publisher_platforms, ["instagram"]);
+    igual([de("adsets").daily_budget, de("adsets").destination_type], [2000, "INSTAGRAM_DIRECT"]);
+    const fim = Date.parse(de("adsets").end_time) - Date.now();
+    assert(Math.abs(fim - 7 * 86400000) < 5000);
+    assert(JSON.stringify(de("adcreatives")).includes("código 118"));
+    assert(r.dados.link.includes("act=77") && r.dados.link.includes("campaigns1"));
+    igual(db.linhas("trafego_anuncios").length, 1);
+  });
+} });
+
+Deno.test({ name: "tráfego: destino site leva à página do imóvel; publicação usa o post pronto", ...opcoes, fn: async () => {
+  await comMeta(normal, async (p) => {
+    await tratar(banco() as any, "dono", { ...pedido, destino: "site", raio: 40 });
+    igual(p.find((x) => x.caminho.endsWith("campaigns")).corpo.objective, "OUTCOME_TRAFFIC");
+    igual(p.find((x) => x.caminho.endsWith("adcreatives")).corpo.object_story_spec.link_data.link, "https://site.com.br/imovel/118");
+    p.length = 0;
+    await tratar(banco() as any, "dono", { ...pedido, imagem: undefined, publicacao_id: "123456789" });
+    assert(!p.some((x) => x.caminho.endsWith("adimages")));
+    igual(p.find((x) => x.caminho.endsWith("adcreatives")).corpo.source_instagram_media_id, "123456789");
+  });
+} });
+
+Deno.test({ name: "tráfego: erro no meio apaga a campanha e explica o app em desenvolvimento", ...opcoes, fn: async () => {
+  const db = banco();
+  await comMeta((c, _b, m) => (c.endsWith("adcreatives") && m === "POST" ? { error: { code: 100, error_subcode: 1885183, message: "x" } } : normal(c)), async (p) => {
+    const r = await tratar(db as any, "dono", pedido);
+    igual([r.status, r.dados.erro], [400, "app_dev"]);
+    assert(p.some((x) => x.metodo === "DELETE" && x.caminho === "campaigns1"));
+    igual(db.linhas("trafego_anuncios").length, 0);
+  });
+} });
+
+Deno.test({ name: "tráfego: sem a saudação quando a Meta não aceita", ...opcoes, fn: async () => {
+  await comMeta((c, b) => (c.endsWith("adcreatives") && b.object_story_spec.link_data.page_welcome_message ? { error: { code: 100, message: "Invalid page_welcome_message" } } : normal(c)), async (p) => {
+    igual((await tratar(banco() as any, "dono", pedido)).status, 200);
+    igual(p.filter((x) => x.caminho.endsWith("adcreatives")).length, 2);
+    assert(!p.some((x) => x.metodo === "DELETE"));
+  });
+} });
+
+Deno.test({ name: "tráfego: conectar confere permissões e escolhe a Página do Instagram do CRM", ...opcoes, fn: async () => {
+  const db = banco();
+  db.tabelas.trafego_contas = [];
+  db.linhas("canais_whatsapp").push({ empresa_id: "emp", tipo: "instagram", ativo: true, numero_exibicao: "@rodrigo" });
+  let perms = ["ads_management"], contas = [{ account_id: "77", name: "Conta A", currency: "BRL" }, { account_id: "78", name: "Conta B", currency: "BRL" }];
+  const meta = (c: string) =>
+    c === "me/permissions" ? { data: perms.map((permission) => ({ permission, status: "granted" })) }
+      : c === "me/adaccounts" ? { data: contas }
+      : c === "me/accounts" ? { data: [{ id: "1", name: "Outra", instagram_business_account: { id: "8", username: "outra" } }, { id: "55", name: "Rodrigo", instagram_business_account: { id: "99", username: "Rodrigo" } }] }
+      : {};
+  await comMeta(meta, async () => {
+    const pedir = (x: any = {}) => tratar(db as any, "dono", { empresa_id: "emp", acao: "conectar", token: "t", ...x });
+    assert((await pedir()).dados.mensagem.includes("pages_show_list"));
+    perms = ["ads_management", "pages_show_list", "pages_read_engagement"];
+    igual((await pedir()).dados.escolher.pagina_id, "55");
+    igual(db.linhas("trafego_contas").length, 0);
+    const r = await pedir({ conta_id: "78" });
+    igual([r.dados.conta.conta_id, r.dados.conta.pagina_id], ["78", "55"]);
+    contas = [];
+    igual((await pedir()).dados.erro, "conta");
+    const s = await tratar(db as any, "dono", { empresa_id: "emp", acao: "situacao" });
+    assert(!JSON.stringify(s.dados).includes("access_token"));
+  });
+} });
