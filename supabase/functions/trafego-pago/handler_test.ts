@@ -2,7 +2,7 @@
 import { deepStrictEqual as igual, ok as assert } from "node:assert";
 import { BancoFalso } from "../_shared/teste/banco_falso.ts";
 Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
-const { tratar } = await import("./handler.ts");
+const { tratar, alertaDaConta } = await import("./handler.ts");
 
 const opcoes = { sanitizeOps: false, sanitizeResources: false };
 /** Meta de mentira: guarda o que foi pedido e responde pelo fim do caminho. */
@@ -112,3 +112,12 @@ Deno.test({ name: "tráfego: conectar confere permissões e escolhe a Página do
     assert(!JSON.stringify(s.dados).includes("access_token"));
   });
 } });
+
+Deno.test("tráfego: avisa o que impede a conta de veicular", () => {
+  const boa = { account_status: 1, spend_cap: "0", amount_spent: "18763", funding_source: "1" };
+  igual(alertaDaConta(boa), null);
+  assert(alertaDaConta({ ...boa, spend_cap: "18763" })!.includes("limite de gastos"));
+  assert(alertaDaConta({ ...boa, spend_cap: "18763", is_prepay_account: true })!.includes("sem saldo"));
+  assert(alertaDaConta({ ...boa, account_status: 3 })!.includes("pagamento pendente"));
+  assert(alertaDaConta({ ...boa, funding_source: undefined })!.includes("forma de pagamento"));
+});

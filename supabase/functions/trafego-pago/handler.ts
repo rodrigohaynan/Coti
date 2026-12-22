@@ -225,6 +225,27 @@ const SITUACAO: Record<string, string> = {
   ACTIVE: "No ar", PAUSED: "Pausado", CAMPAIGN_PAUSED: "Pausado", ADSET_PAUSED: "Pausado", PENDING_REVIEW: "Em análise", IN_PROCESS: "Em análise", PREAPPROVED: "Em análise",
   DISAPPROVED: "Reprovado", WITH_ISSUES: "Com problema", PENDING_BILLING_INFO: "Falta pagamento", ARCHIVED: "Arquivado", DELETED: "Apagado",
 };
+/** O que impede a conta de veicular, mesmo com o anúncio ligado. null = tudo certo ou não deu para saber. */
+export function alertaDaConta(c: Qualquer): string | null {
+  if (c.account_status === 2) return "A Meta desativou esta conta de anúncios. Veja o motivo no Gerenciador.";
+  if ([3, 8, 9].includes(c.account_status)) return "Há pagamento pendente na conta de anúncios. Os anúncios não rodam até acertar.";
+  if (c.account_status !== undefined && c.account_status !== 1) return "A conta de anúncios não está ativa. Veja a situação no Gerenciador.";
+  const limite = Number(c.spend_cap ?? 0), gasto = Number(c.amount_spent ?? 0);
+  if (limite > 0 && gasto >= limite) {
+    return c.is_prepay_account
+      ? "A conta de anúncios está sem saldo. Adicione fundos na Cobrança do Gerenciador para os anúncios rodarem."
+      : "A conta chegou ao limite de gastos definido nela. Aumente ou zere o limite na Cobrança do Gerenciador para os anúncios rodarem.";
+  }
+  if (!c.funding_source && !c.is_prepay_account) return "A conta de anúncios está sem forma de pagamento.";
+  return null;
+}
+async function alerta(linha: Qualquer): Promise<string | null> {
+  try {
+    return alertaDaConta(await meta(`act_${linha.dados.conta_id}?fields=account_status,spend_cap,amount_spent,funding_source,is_prepay_account`, linha.access_token));
+  } catch (e) {
+    return explicar(e).mensagem;
+  }
+}
 async function enviados(db: SupabaseClient, empresa: string, linha: Qualquer) {
   const { data } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).order("criado_em", { ascending: false }).limit(25);
   const lista = (data ?? []) as Qualquer[];
@@ -262,7 +283,9 @@ export async function tratar(db: SupabaseClient, papel: string | null, corpo: Qu
     }
     const { data: linha } = await db.from("trafego_contas").select("*").eq("empresa_id", empresa).maybeSingle();
     if (corpo.acao === "situacao") {
-      return ok(linha ? { conta: linha.dados, expira_em: linha.expira_em, ...(await enviados(db, empresa, linha)) } : { conta: null, anuncios: [] });
+      if (!linha) return ok({ conta: null, anuncios: [] });
+      const [aviso, lista] = await Promise.all([alerta(linha), enviados(db, empresa, linha)]);
+      return ok({ conta: linha.dados, expira_em: linha.expira_em, aviso, ...lista });
     }
     if (!linha) return falha(409, "sem_conta", "Conecte a conta de anúncios em Integrações.");
     if (corpo.acao === "publicacoes") {
