@@ -35,7 +35,7 @@ async function meta(caminho: string, token: string, dados?: Qualquer, metodo = d
 export function explicar(e: unknown): { erro: string; mensagem: string } {
   const m = e instanceof ErroMeta ? e : new ErroMeta(String((e as Error)?.message ?? e));
   if (m.sub === 1885183 || /development mode|modo de desenvolvimento/i.test(m.message)) {
-    return { erro: "app_dev", mensagem: "A Meta não deixa criar arte nova enquanto o seu app está em modo de desenvolvimento. Publique a arte no Instagram e use a opção “Publicação do Instagram”." };
+    return { erro: "app_dev", mensagem: "A Meta só aceita anúncios quando o app está publicado, e o seu ainda está em modo de desenvolvimento. No painel do app na Meta, abra Publicar, conclua o que ela pedir e tente de novo." };
   }
   if ([102, 190].includes(m.codigo)) return { erro: "token", mensagem: "A Meta não aceitou o acesso: o token venceu ou não foi copiado inteiro. Conecte de novo em Integrações." };
   if ([10, 200, 294].includes(m.codigo) || (m.codigo >= 200 && m.codigo < 300)) {
