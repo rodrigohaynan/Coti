@@ -309,7 +309,7 @@ Deno.test({ name: "resposta interrompida é retomada uma vez só", ...opcoes, fn
   passou(0.5);
   await ler();
   igual(enviados.length, 1); // ainda pode estar sendo respondida
-  passou(3);
+  passou(2);
   conversa().robo_ocupado_ate = new Date(Date.now() + 60000).toISOString();
   await ler();
   igual(enviados.length, 1);
