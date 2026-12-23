@@ -33,7 +33,7 @@ export async function acharCidade(token: string, cidade: string, uf: string): Pr
 const PRECISA = ["ads_management", "pages_show_list", "pages_read_engagement"];
 const DESTINOS = ["direct", "whatsapp", "site"] as const;
 // Quem demonstra interesse em imóveis, pelos códigos da própria Meta
-const COMUNS = [["6014552641654", "zap imóveis"], ["6002986908368", "Casa (imóveis)"], ["6003103732434", "Apartamento (imóveis)"]];
+const COMUNS = [["6002986908368", "Casa (imóveis)"], ["6003103732434", "Apartamento (imóveis)"]];
 const INTERESSES: Record<string, string[][]> = {
   venda: [...COMUNS, ["6003174415534", "Comprador de primeiro imóvel"], ["6003693537583", "Propriedade de imóveis"], ["6003446239080", "Investimento imobiliário"]],
   aluguel: [...COMUNS, ["6003328429697", "Aluguel (imóveis)"]],
@@ -154,7 +154,7 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
       name: nome, objective: conversa ? "OUTCOME_ENGAGEMENT" : "OUTCOME_TRAFFIC", status: "PAUSED", special_ad_categories: [], is_adset_budget_sharing_enabled: false,
     })).id;
     const local: Qualquer = { key: cidade.key, ...(c.raio ? { radius: c.raio, distance_unit: "kilometer" } : {}) };
-    const conjunto = (await meta(`${act}/adsets`, token, {
+    const criarConjunto = async (interesses: boolean): Promise<string> => (await meta(`${act}/adsets`, token, {
       name: `${cidade.name}${c.raio ? ` + ${c.raio} km` : ""} · ${c.idade_min}+`,
       campaign_id: campanha, status: "PAUSED", billing_event: "IMPRESSIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP",
       optimization_goal: conversa ? "CONVERSATIONS" : "LINK_CLICKS",
@@ -165,10 +165,16 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
       targeting: {
         geo_locations: { cities: [local], location_types: ["home", "recent"] }, age_min: c.idade_min, age_max: 65,
         publisher_platforms: ["instagram"], ...(c.publicacao_id ? {} : { instagram_positions: POSICOES[c.formato] }),
-        ...(c.interesses ? { flexible_spec: [{ interests: (INTERESSES[imovel.finalidade] ?? INTERESSES.venda).map(([id, name]) => ({ id, name })) }] } : {}),
+        ...(interesses ? { flexible_spec: [{ interests: (INTERESSES[imovel.finalidade] ?? INTERESSES.venda).map(([id, name]) => ({ id, name })) }] } : {}),
         targeting_automation: { advantage_audience: 0 },
       },
     })).id;
+    const conjunto = await criarConjunto(c.interesses).catch((e) => {
+      // A Meta aposenta interesses de tempos em tempos: nesse caso, segue sem o filtro
+      if (!c.interesses || !(e instanceof ErroMeta) || !(e.sub === 1870247 || /direcionamento detalhado|detailed targeting|interest/i.test(e.message))) throw e;
+      console.error("interesses recusados", e.message);
+      return criarConjunto(false);
+    });
     const criativo = async (v: { texto: string; hash: string }, comBoasVindas: boolean): Promise<string> =>
       (await meta(`${act}/adcreatives`, token, c.publicacao_id
         ? { name: nome, object_id: d.pagina_id, instagram_user_id: d.instagram_id, source_instagram_media_id: c.publicacao_id, call_to_action: botao }

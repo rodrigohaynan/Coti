@@ -232,3 +232,11 @@ Deno.test("redator: aprende só com texto que teve resultado, do mais barato ao 
   const r = anteriores([x("caro", 90, 3), x("barato", 20, 5), x("pouco", 5, 1), { resumo: {}, auditoria: null }]);
   igual(r.map((t) => t.split("\n")[1]), ["texto barato", "texto caro"]);
 });
+
+Deno.test({ name: "tráfego: interesse aposentado não derruba o anúncio", ...opcoes, fn: async () => {
+  await comMeta((c, b) => (c.endsWith("adsets") && b.targeting.flexible_spec ? { error: { code: 100, error_subcode: 1870247, message: "x" } } : normal(c)), async (p) => {
+    igual((await tratar(banco() as any, "dono", pedido)).status, 200);
+    igual(p.filter((x) => x.caminho.endsWith("adsets")).length, 2);
+    assert(!p.some((x) => x.metodo === "DELETE"));
+  });
+} });
