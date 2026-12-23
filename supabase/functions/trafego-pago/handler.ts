@@ -314,7 +314,7 @@ export async function tratar(db: SupabaseClient, papel: string | null, corpo: Qu
       await aplicar(db, linha.access_token, a, s);
       const auditoria = {
         ...a.auditoria, sugestoes: a.auditoria.sugestoes.filter((x: Qualquer) => x !== s),
-        feitas: [...(a.auditoria.feitas ?? []), { em: new Date().toISOString(), texto: s.texto }].slice(-5),
+        feitas: [...(a.auditoria.feitas ?? []), { em: new Date().toISOString(), texto: s.texto, ...(s.novo ? { novo: s.novo } : {}) }].slice(-5),
       };
       await db.from("trafego_anuncios").update({ auditoria }).eq("id", a.id);
       return ok({ ok: true });

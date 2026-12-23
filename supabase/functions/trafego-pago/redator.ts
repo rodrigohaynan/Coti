@@ -29,7 +29,20 @@ export function anteriores(lista: Qualquer[]): string[] {
     .map((x) => `R$ ${(x.v.gasto / x.q).toFixed(2)} por ${x.chave === "cliques" ? "clique" : "conversa"} (${x.q}):\n${x.texto.slice(0, 600)}`);
 }
 
-export async function escrever(db: SupabaseClient, empresa: string, imovel: Qualquer, mostrarPreco: boolean): Promise<{ a: string; b: string }> {
+const numeros = (t: string) => t.replace(/(\d)[.,](?=\d{3}\b)/g, "$1").match(/\d{2,}/g) ?? [];
+/** Sem revisão humana no automático: número que não está na ficha nem nos textos já usados barra o texto. */
+export const semInvencao = (novo: string, fontes: string) => {
+  const conhecidos = numeros(fontes);
+  return numeros(novo).every((x) => conhecidos.some((y) => y === x || (y.startsWith(x) && /^0+$/.test(y.slice(x.length)))));
+};
+/** Outro texto para um anúncio que não rendeu. Só fala de preço se o anúncio já falava. */
+export async function reescrever(db: SupabaseClient, empresa: string, imovel: Qualquer, usados: string[], problema: string): Promise<string | undefined> {
+  const { a, b } = await escrever(db, empresa, imovel, usados.some((t) => /R\$/.test(t)), `Textos já usados neste imóvel, que não renderam (${problema}):\n\n${usados.filter(Boolean).join("\n\n---\n\n")}\n\nEscreva as duas versões com abertura e ângulo diferentes destes e um convite mais fácil de responder, como uma pergunta simples.`);
+  const fontes = [JSON.stringify(imovel), ...usados].join("\n");
+  return [a, b].find((t) => semInvencao(t, fontes));
+}
+
+export async function escrever(db: SupabaseClient, empresa: string, imovel: Qualquer, mostrarPreco: boolean, pedido = ""): Promise<{ a: string; b: string }> {
   const { data } = await db.from("trafego_anuncios").select("resumo, auditoria").eq("empresa_id", empresa).order("criado_em", { ascending: false }).limit(40);
   const ficha = {
     titulo: imovel.titulo, tipo: imovel.tipo, negocio: imovel.finalidade, bairro: imovel.bairro, cidade: imovel.cidade, quartos: imovel.quartos || undefined,
@@ -38,7 +51,7 @@ export async function escrever(db: SupabaseClient, empresa: string, imovel: Qual
   const bons = anteriores((data ?? []) as Qualquer[]);
   const m = await chamar({
     model: MODELO(), max_tokens: 3000, thinking: { type: "adaptive" }, output_config: { effort: "low" }, system: REGRAS, tools: [FERRAMENTA],
-    messages: [{ role: "user", content: `Ficha:\n${JSON.stringify(ficha)}${bons.length ? `\n\nAnúncios anteriores, do mais barato ao mais caro:\n\n${bons.join("\n\n")}` : ""}` }],
+    messages: [{ role: "user", content: `Ficha:\n${JSON.stringify(ficha)}${bons.length ? `\n\nAnúncios anteriores, do mais barato ao mais caro:\n\n${bons.join("\n\n")}` : ""}${pedido ? `\n\n${pedido}` : ""}` }],
   });
   await registrarUso(db, empresa, m.usage);
   const e = m.content?.find((b: Qualquer) => b.type === "tool_use")?.input;

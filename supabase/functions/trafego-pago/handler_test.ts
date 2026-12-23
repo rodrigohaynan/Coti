@@ -4,7 +4,7 @@ import { BancoFalso } from "../_shared/teste/banco_falso.ts";
 Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
 const { tratar, alertaDaConta } = await import("./handler.ts");
 const { avaliar, auditar } = await import("./auditoria.ts");
-const { anteriores } = await import("./redator.ts");
+const { anteriores, semInvencao } = await import("./redator.ts");
 
 const opcoes = { sanitizeOps: false, sanitizeResources: false };
 /** Meta de mentira: guarda o que foi pedido e responde pelo fim do caminho. */
@@ -168,7 +168,13 @@ Deno.test("auditoria: só conclui com gasto suficiente e diferença clara", () =
   igual(tipos(resultado(versao("A", 30, 5), versao("B", 30, 4))), []); // parecidas
   igual(tipos(resultado(versao("A", 30, 2), versao("B", 30, 0))), []); // poucos resultados para decidir
   igual(tipos(resultado(versao("A", 30, 6), versao("B", 25, 0, { situacao: "Pausado" }))), []); // já pausada
-  igual(tipos(resultado(versao("A", 52, 0, { cliques: 20 }))), ["pausar_anuncio"]);
+  igual(tipos(resultado(versao("A", 25, 0, { cliques: 12 }))), ["nova_versao"]); // tocam e ninguém chama
+  igual(tipos(resultado(versao("A", 32, 0), versao("B", 3, 0))), ["pausar_versaoadA"]); // dá vez à nova
+  igual(tipos(resultado(versao("A", 32, 0, { situacao: "Pausado" }), versao("B", 19, 0))), []); // a nova ainda está em teste
+  igual(tipos(resultado(versao("A", 32, 0, { situacao: "Pausado" }), versao("B", 21, 0))), ["pausar_anuncio"]);
+  igual(tipos(resultado(versao("A", 81, 0))), ["pausar_anuncio"]); // teto, mesmo sem ter trocado
+  igual(avaliar(resultado(versao("A", 52, 0)), { ...R20, formato: "publicacao" }).sugestoes.map((s) => s.tipo), ["pausar_anuncio"]);
+  igual(avaliar(resultado(versao("A", 25, 0)), { ...R20, fim: new Date(Date.now() + 3600000).toISOString() }).sugestoes, []); // acaba hoje
   igual(tipos(resultado(versao("A", 40, 8, { cliques: 24 })), { contatos: 6, qualificados: 0, visitas: 0 }), ["dica"]);
 });
 
@@ -238,5 +244,34 @@ Deno.test({ name: "tráfego: interesse aposentado não derruba o anúncio", ...o
     igual((await tratar(banco() as any, "dono", pedido)).status, 200);
     igual(p.filter((x) => x.caminho.endsWith("adsets")).length, 2);
     assert(!p.some((x) => x.metodo === "DELETE"));
+  });
+} });
+
+Deno.test("redator: barra número que não existe na ficha", () => {
+  const ficha = JSON.stringify({ valor: 640000, descricao: "Terreno de 250 m², entrada de R$ 30.000" });
+  assert(semInvencao("Por R$ 640.000, com 250 m² e 3 quartos", ficha));
+  assert(semInvencao("Por R$ 640 mil", ficha));
+  assert(!semInvencao("Só R$ 540.000", ficha));
+  assert(!semInvencao("Parcelas em 48 vezes", ficha));
+});
+
+Deno.test({ name: "auditoria: nova versão mantém foto, público e verba, e só vai ao ar com aprovação", ...opcoes, fn: async () => {
+  const db = banco();
+  db.linhas("trafego_anuncios").push({
+    id: "a1", empresa_id: "emp", imovel_id: "im1", conta_id: "77", campanha_id: "cp", conjunto_id: "cj", anuncio_id: "adA", criado_em: new Date(Date.now() - 86400000).toISOString(), resumo: R20,
+    auditoria: { sugestoes: [{ tipo: "nova_versao", texto: "x", novo: "Texto novo" }] },
+  });
+  const spec = { page_id: "55", link_data: { message: "velho", image_hash: "abc", picture: "https://x", page_welcome_message: { a: 1 } } };
+  const meta = (c: string, b: any) => b ? { id: c.split("/").pop() + "1" } : c === "adA" ? { name: "Imóvel 118", creative: { object_story_spec: spec } }
+    : { effective_status: "ACTIVE", insights: { data: [{}] }, ads: { data: [{ id: "adA", effective_status: "ACTIVE", insights: { data: [{ spend: "25", impressions: "2100", inline_link_clicks: "30" }] } }] } };
+  await comMeta(meta, async (p) => {
+    const a = () => db.linhas("trafego_anuncios")[0], escritos = () => p.filter((x) => x.metodo === "POST");
+    await auditar(db as any, db.linhas("trafego_contas")[0]);
+    igual([escritos().length, a().auditoria.sugestoes[0].novo], [0, "Texto novo"]); // não reescreve a cada leitura
+    igual((await tratar(db as any, "dono", { empresa_id: "emp", acao: "aplicar", id: "a1", tipo: "nova_versao" })).status, 200);
+    igual(escritos().map((x) => x.caminho), ["act_77/adcreatives", "act_77/ads"]);
+    igual(escritos()[0].corpo.object_story_spec.link_data, { message: "Texto novo", image_hash: "abc", page_welcome_message: { a: 1 } });
+    igual([escritos()[1].corpo.adset_id, escritos()[1].corpo.name], ["cj", "Imóvel 118 · B"]);
+    igual(a().resumo.versoes.map((v: any) => v.nome), ["A", "B"]);
   });
 } });

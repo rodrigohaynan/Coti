@@ -1,8 +1,9 @@
 // Lê os resultados na Meta, cruza com o CRM e diz o que fazer.
-// Nunca aumenta gasto: a única ação possível é pausar, e só sozinha se a pessoa ligou "auto".
+// Nunca aumenta gasto: pode pausar ou testar outro texto dentro da mesma verba, e só sozinha se a pessoa ligou "auto".
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "../_shared/avisos.ts";
-import { meta } from "./meta.ts";
+import { ErroMeta, meta } from "./meta.ts";
+import { reescrever } from "./redator.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -16,9 +17,11 @@ export interface Versao {
   conversas: number;
 }
 export interface Sugestao {
-  tipo: "pausar_versao" | "pausar_anuncio" | "dica";
+  tipo: "pausar_versao" | "pausar_anuncio" | "nova_versao" | "dica";
   texto: string;
   versao?: string;
+  /** Texto pronto da nova versão, para a pessoa ler antes de aprovar */
+  novo?: string;
 }
 export const SITUACAO: Record<string, string> = {
   ACTIVE: "No ar", PAUSED: "Pausado", CAMPAIGN_PAUSED: "Pausado", ADSET_PAUSED: "Pausado", PENDING_REVIEW: "Em análise", IN_PROCESS: "Em análise", PREAPPROVED: "Em análise",
@@ -86,13 +89,16 @@ export function avaliar(r: Qualquer, resumo: Qualquer, crm = { contatos: 0, qual
   const coisa = (q: number) => `${q} ${site ? (q === 1 ? "clique" : "cliques") : q === 1 ? "conversa" : "conversas"}`;
   const total = r[chave] as number, sugestoes: Sugestao[] = [];
   if (r.situacao === "Reprovado") return { nota: "A Meta reprovou o anúncio. Veja o motivo em Detalhes.", sugestoes };
-  if (r.gasto < dia) return { nota: r.gasto ? "Ainda é cedo: espere passar o primeiro dia de gasto para avaliar." : "Ainda sem gasto.", sugestoes };
+  if (r.gasto < dia) {
+    const toques = `${r.cliques} ${r.cliques === 1 ? "toque" : "toques"}${site ? "" : ` e ${total ? coisa(total) : "nenhuma conversa"}`}`;
+    return { nota: r.gasto ? `Ainda é cedo: ${reais(r.gasto)} gastos, ${toques}. A primeira avaliação sai com ${reais(dia)}.` : "Ainda sem gasto.", sugestoes };
+  }
   const nota = total ? `${coisa(total)}, ${reais(r.gasto / total)} cada.` : `${reais(r.gasto)} gastos e nenhum${site ? " clique" : "a conversa"}.`;
 
   const ativas = (r.versoes as Versao[]).filter((v) => v.situacao === "No ar");
-  if (ativas.length === 2) {
+  if (ativas.length >= 2) {
     const custo = (v: Versao) => (v[chave as "cliques"] ? v.gasto / v[chave as "cliques"] : Infinity);
-    const [boa, ruim] = [...ativas].sort((x, y) => custo(x) - custo(y) || y.gasto - x.gasto);
+    const ordem = [...ativas].sort((x, y) => (custo(x) === custo(y) ? x.gasto - y.gasto : custo(x) - custo(y))), boa = ordem[0], ruim = ordem.at(-1)!;
     const b = boa[chave as "cliques"], p = ruim[chave as "cliques"];
     // A pior precisa ter gasto de verdade; pouca exposição não é resultado ruim
     if (b >= 3 && ruim.gasto >= dia && (p === 0 || custo(ruim) >= 2 * custo(boa))) {
@@ -100,9 +106,26 @@ export function avaliar(r: Qualquer, resumo: Qualquer, crm = { contatos: 0, qual
         tipo: "pausar_versao", versao: ruim.id,
         texto: `A versão ${boa.nome} rende mais (${coisa(b)}, ${reais(custo(boa))} cada) que a ${ruim.nome} (${p ? `${coisa(p)}, ${reais(custo(ruim))} cada` : `nenhum resultado com ${reais(ruim.gasto)}`}). Pausar a ${ruim.nome} concentra a mesma verba na melhor.`,
       });
+    } else if (total === 0 && ruim.gasto >= 1.5 * dia && boa.gasto < dia) {
+      // Ninguém rendeu e a antiga segura a verba: abre espaço para a que ainda não foi testada
+      sugestoes.push({
+        tipo: "pausar_versao", versao: ruim.id,
+        texto: `A versão ${ruim.nome} gastou ${reais(ruim.gasto)} sem nenhum${site ? " clique" : "a conversa"}. Pausar a ${ruim.nome} deixa a verba para a ${boa.nome}, que ainda apareceu pouco.`,
+      });
     }
   }
-  if (r.situacao === "No ar" && total === 0 && r.gasto >= 2.5 * dia) {
+  const todas = (r.versoes as Versao[]).length, testadas = ativas.length > 0 && ativas.every((v) => v.gasto >= dia);
+  // Outro texto só vale a pena se ainda houver verba e um dia inteiro para testar
+  const trocar = r.situacao === "No ar" && total === 0 && testadas && todas < 3 && r.gasto < (todas === 1 ? 4 : 2.5) * dia &&
+    resumo.formato !== "publicacao" && !(resumo.fim && Date.parse(resumo.fim) - Date.now() < 86400000);
+  if (trocar) {
+    sugestoes.push({
+      tipo: "nova_versao",
+      texto: !site && r.cliques >= 10
+        ? `${r.cliques} pessoas tocaram e nenhuma chamou. Vale testar outro texto, com a mesma foto e a mesma verba.`
+        : `${reais(r.gasto)} gastos e nenhum${site ? " clique" : "a conversa"}. Vale testar outro texto, com a mesma foto e a mesma verba.`,
+    });
+  } else if (r.situacao === "No ar" && total === 0 && r.gasto >= 2.5 * dia && (testadas || r.gasto >= 4 * dia)) {
     sugestoes.push({ tipo: "pausar_anuncio", texto: `Já gastou ${reais(r.gasto)} sem nenhum${site ? " clique" : "a conversa"}. Melhor pausar e refazer com outra foto e outro texto.` });
   }
   const vistas = (r.versoes as Versao[]).reduce((s, v) => s + v.impressoes, 0);
@@ -112,20 +135,35 @@ export function avaliar(r: Qualquer, resumo: Qualquer, crm = { contatos: 0, qual
   return { nota, sugestoes };
 }
 
-/** Executa uma sugestão de pausa. */
+const pecaDe = async (a: Qualquer, token: string) => (await meta(`${versoesDe(a)[0].id}?fields=name,creative{object_story_spec}`, token));
+
+/** Põe outro texto no mesmo conjunto: mesma foto, mesmo público, mesma verba e mesmo prazo. */
+async function novaVersao(db: SupabaseClient, token: string, a: Qualquer, texto: string) {
+  const versoes = versoesDe(a), base = await pecaDe(a, token), peca = base.creative?.object_story_spec;
+  if (!texto || !peca?.link_data) throw new ErroMeta("Este anúncio não permite trocar só o texto. Envie um novo pelo imóvel.");
+  const { picture: _, ...link_data } = peca.link_data, letra = "ABCDEFG"[versoes.length], act = `act_${a.conta_id}`;
+  const nome = `${String(base.name ?? "Imóvel").replace(/ · [A-G]$/, "").slice(0, 110)} · ${letra}`;
+  const { id: criativo } = await meta(`${act}/adcreatives`, token, { name: nome, object_story_spec: { ...peca, link_data: { ...link_data, message: texto } } });
+  const { id } = await meta(`${act}/ads`, token, { name: nome, adset_id: a.conjunto_id, creative: { creative_id: criativo }, status: "ACTIVE" });
+  a.resumo = { ...a.resumo, versoes: [...versoes, { id, nome: letra, texto }] };
+  await db.from("trafego_anuncios").update({ resumo: a.resumo }).eq("id", a.id);
+}
+
+/** Executa uma sugestão. */
 export async function aplicar(db: SupabaseClient, token: string, a: Qualquer, s: Sugestao) {
   if (s.tipo === "pausar_versao" && versoesDe(a).some((v) => v.id === s.versao)) {
     await meta(s.versao!, token, { status: "PAUSED" });
     a.resumo = { ...a.resumo, pausadas: [...new Set([...(a.resumo?.pausadas ?? []), s.versao])] };
     await db.from("trafego_anuncios").update({ resumo: a.resumo }).eq("id", a.id);
   } else if (s.tipo === "pausar_anuncio") await meta(a.campanha_id, token, { status: "PAUSED" });
+  else if (s.tipo === "nova_versao") await novaVersao(db, token, a, s.novo ?? "");
 }
 
 export async function auditar(db: SupabaseClient, linha: Qualquer): Promise<void> {
   const { data } = await db.from("trafego_anuncios").select("*").eq("empresa_id", linha.empresa_id).order("criado_em", { ascending: false }).limit(25);
   const lista = (data ?? []) as Qualquer[];
   const resultados = await lerResultados(linha.access_token, lista);
-  const { data: imoveis } = await db.from("imoveis").select("id, codigo, titulo").eq("empresa_id", linha.empresa_id);
+  const { data: imoveis } = await db.from("imoveis").select("*").eq("empresa_id", linha.empresa_id);
   for (const a of lista) {
     const r = resultados.get(a.campanha_id);
     if (!r || (r.situacao !== "No ar" && a.auditoria?.situacao === r.situacao)) continue; // parado e já registrado
@@ -134,14 +172,24 @@ export async function auditar(db: SupabaseClient, linha: Qualquer): Promise<void
     const { nota, sugestoes } = avaliar(r, a.resumo ?? {}, crm);
     const feitas: Qualquer[] = a.auditoria?.feitas ?? [], restantes: Sugestao[] = [];
     for (const s of sugestoes) {
+      if (s.tipo === "nova_versao") {
+        // O texto é escrito uma vez e guardado; sem IA ou sem o texto atual, a sugestão vira dica
+        const pronta = a.auditoria?.sugestoes?.find((x: Sugestao) => x.tipo === "nova_versao")?.novo;
+        s.novo = pronta ?? await (async () => {
+          const { data: ia } = await db.from("ia_empresas").select("empresa_id").eq("empresa_id", linha.empresa_id).maybeSingle();
+          const usado = ia && imovel && (await pecaDe(a, linha.access_token)).creative?.object_story_spec?.link_data?.message;
+          return usado ? await reescrever(db, linha.empresa_id, imovel, [usado, ...versoesDe(a).slice(1).map((v: Qualquer) => v.texto ?? "")], s.texto) : undefined;
+        })().catch((e) => void console.error("nova versão", a.id, e));
+        if (!s.novo) s.tipo = "dica";
+      }
       if (s.tipo === "dica" || !linha.dados?.auto) {
         restantes.push(s);
         continue;
       }
       try {
         await aplicar(db, linha.access_token, a, s);
-        feitas.push({ em: new Date().toISOString(), texto: s.texto });
-        await avisar(db, linha.empresa_id, { titulo: s.tipo === "pausar_versao" ? "Pausei uma versão do anúncio" : "Pausei um anúncio", texto: `${imovel?.titulo ?? "Imóvel"}: ${s.texto}` });
+        feitas.push({ em: new Date().toISOString(), texto: s.texto, ...(s.novo ? { novo: s.novo } : {}) });
+        await avisar(db, linha.empresa_id, { titulo: s.tipo === "nova_versao" ? "Pus outro texto no anúncio" : s.tipo === "pausar_versao" ? "Pausei uma versão do anúncio" : "Pausei um anúncio", texto: `${imovel?.titulo ?? "Imóvel"}: ${s.texto}` });
       } catch (e) {
         console.error("auditoria", a.id, e);
         restantes.push(s);
