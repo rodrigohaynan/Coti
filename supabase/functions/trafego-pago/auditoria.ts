@@ -34,10 +34,17 @@ export async function lerResultados(token: string, anuncios: Qualquer[]): Promis
   if (!anuncios.length) return mapa;
   const dados = "insights.date_preset(maximum){spend,reach,impressions,frequency,inline_link_clicks,actions}";
   const campos = `effective_status,${dados},ads{id,effective_status,${dados}}`;
-  const r = await meta(`?ids=${anuncios.map((a) => a.campanha_id).join(",")}&fields=${encodeURIComponent(campos)}`, token);
-  for (const a of anuncios) {
-    const c = r[a.campanha_id];
-    if (!c) continue;
+  // Uma consulta por campanha: a consulta em lote (?ids=) deixou de existir na v26 da API
+  const lidas = await Promise.allSettled(anuncios.map((a) => meta(`${a.campanha_id}?fields=${encodeURIComponent(campos)}`, token)));
+  const falhas = lidas.filter((x) => x.status === "rejected") as PromiseRejectedResult[];
+  if (falhas.length === lidas.length) throw falhas[0].reason;
+  for (const [k, a] of anuncios.entries()) {
+    const lida = lidas[k];
+    if (lida.status === "rejected") {
+      console.error("campanha", a.campanha_id, lida.reason?.message); // apagada no Gerenciador, por exemplo
+      continue;
+    }
+    const c = lida.value;
     const versoes: Versao[] = versoesDe(a).map((v) => {
       const m = c.ads?.data?.find((x: Qualquer) => x.id === v.id), i = m?.insights?.data?.[0];
       return {

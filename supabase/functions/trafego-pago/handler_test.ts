@@ -179,16 +179,17 @@ Deno.test({ name: "auditoria: sugere sem mexer; no automático pausa a pior e nu
     id: "a1", empresa_id: "emp", imovel_id: "im1", conta_id: "77", campanha_id: "cp", conjunto_id: "cj", anuncio_id: "adA", criado_em: new Date(Date.now() - 86400000).toISOString(),
     resumo: { ...R20, versoes: [{ id: "adA", nome: "A", texto: "a" }, { id: "adB", nome: "B", texto: "b" }] },
   });
+  db.linhas("trafego_anuncios").push({ id: "a0", empresa_id: "emp", campanha_id: "velha", anuncio_id: "x", resumo: R20, criado_em: "2026-01-01" });
   db.linhas("conversas").push({ id: "c1", contato_id: "k1" });
   db.linhas("mensagens").push({ conversa_id: "c1", empresa_id: "emp", direcao: "entrada", texto: "Olá! Tenho interesse no imóvel código 118.", criado_em: new Date().toISOString() });
   db.linhas("crm_clientes").push({ id: "f1", empresa_id: "emp", contato_id: "k1", etapa: "Visita agendada" });
   const ins = (spend: string, c: string) => ({ data: [{ spend, impressions: "900", inline_link_clicks: "30", actions: [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: c }] }] });
   let b = "ACTIVE";
-  const meta = (_c: string, corpo: any) => corpo ? {} : { cp: { effective_status: "ACTIVE", insights: { data: [{ reach: "700", frequency: "1.3" }] }, ads: { data: [{ id: "adA", effective_status: "ACTIVE", insights: ins("30", "6") }, { id: "adB", effective_status: b, insights: ins("25", "1") }] } } };
+  const meta = (_c: string, corpo: any) => corpo ? {} : _c === "velha" ? { error: { code: 100, message: "does not exist" } } : { effective_status: "ACTIVE", insights: { data: [{ reach: "700", frequency: "1.3" }] }, ads: { data: [{ id: "adA", effective_status: "ACTIVE", insights: ins("30", "6") }, { id: "adB", effective_status: b, insights: ins("25", "1") }] } };
   await comMeta(meta, async (p) => {
     const escritos = () => p.filter((x) => x.metodo === "POST").map((x) => [x.caminho, x.corpo]);
     await auditar(db as any, linha);
-    const a = () => db.linhas("trafego_anuncios")[0];
+    const a = () => db.linhas("trafego_anuncios").find((x) => x.id === "a1")!;
     igual(escritos(), []);
     igual([a().auditoria.sugestoes[0].versao, a().auditoria.crm], ["adB", { contatos: 1, qualificados: 1, visitas: 0 }]);
     igual((await tratar(db as any, "dono", { empresa_id: "emp", acao: "aplicar", id: "a1", tipo: "pausar_anuncio" })).status, 404);
