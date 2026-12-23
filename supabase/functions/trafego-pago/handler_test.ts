@@ -3,6 +3,8 @@ import { deepStrictEqual as igual, ok as assert } from "node:assert";
 import { BancoFalso } from "../_shared/teste/banco_falso.ts";
 Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
 const { tratar, alertaDaConta } = await import("./handler.ts");
+const { avaliar, auditar } = await import("./auditoria.ts");
+const { anteriores } = await import("./redator.ts");
 
 const opcoes = { sanitizeOps: false, sanitizeResources: false };
 /** Meta de mentira: guarda o que foi pedido e responde pelo fim do caminho. */
@@ -126,7 +128,7 @@ Deno.test({ name: "tráfego: coloca no ar com a campanha por último e não esti
   const db = banco();
   db.linhas("trafego_anuncios").push({ id: "a1", empresa_id: "emp", conta_id: "77", campanha_id: "cp", conjunto_id: "cj", anuncio_id: "an", resumo: { dias: 5 }, criado_em: new Date(Date.now() - 2 * 86400000).toISOString() });
   let conta: any = { account_status: 1, funding_source: "1" }, gasto = "0";
-  const meta = (c: string, b: any) => (c.startsWith("act_") ? conta : c === "an" && !b ? { insights: { data: [{ spend: gasto }] } } : {});
+  const meta = (c: string, b: any) => (c.startsWith("act_") ? conta : c === "cp" && !b ? { insights: { data: [{ spend: gasto }] } } : {});
   const pedir = (acao: string, id = "a1", papel = "dono") => tratar(db as any, papel, { empresa_id: "emp", acao, id });
   await comMeta(meta, async (p) => {
     const escritos = () => p.filter((x) => x.metodo === "POST").map((x) => [x.caminho, x.corpo.status]);
@@ -153,3 +155,79 @@ Deno.test({ name: "tráfego: coloca no ar com a campanha por último e não esti
     igual((await pedir("ligar")).dados.erro, "terminou");
   });
 } });
+
+const versao = (nome: string, gasto: number, conversas: number, x: any = {}) => ({ id: "ad" + nome, nome, situacao: "No ar", gasto, conversas, cliques: conversas * 3, impressoes: 900, ...x });
+const resultado = (...versoes: any[]) => ({ situacao: "No ar", versoes, frequencia: 1.2, ...["gasto", "conversas", "cliques"].reduce((o, k) => ({ ...o, [k]: versoes.reduce((s, v) => s + v[k], 0) }), {}) });
+const R20 = { destino: "direct", diaria: 20, dias: 7 };
+
+Deno.test("auditoria: só conclui com gasto suficiente e diferença clara", () => {
+  const tipos = (r: any, crm?: any) => avaliar(r, R20, crm).sugestoes.map((s) => s.tipo + (s.versao ?? ""));
+  igual(tipos(resultado(versao("A", 8, 0))), []); // cedo demais
+  igual(tipos(resultado(versao("A", 30, 6), versao("B", 25, 1))), ["pausar_versaoadB"]);
+  igual(tipos(resultado(versao("A", 30, 6), versao("B", 9, 0))), []); // B quase não apareceu
+  igual(tipos(resultado(versao("A", 30, 5), versao("B", 30, 4))), []); // parecidas
+  igual(tipos(resultado(versao("A", 30, 2), versao("B", 30, 0))), []); // poucos resultados para decidir
+  igual(tipos(resultado(versao("A", 30, 6), versao("B", 25, 0, { situacao: "Pausado" }))), []); // já pausada
+  igual(tipos(resultado(versao("A", 52, 0, { cliques: 20 }))), ["pausar_anuncio"]);
+  igual(tipos(resultado(versao("A", 40, 8, { cliques: 24 })), { contatos: 6, qualificados: 0, visitas: 0 }), ["dica"]);
+});
+
+Deno.test({ name: "auditoria: sugere sem mexer; no automático pausa a pior e nunca aumenta verba", ...opcoes, fn: async () => {
+  const db = banco();
+  const linha = db.linhas("trafego_contas")[0];
+  db.linhas("trafego_anuncios").push({
+    id: "a1", empresa_id: "emp", imovel_id: "im1", conta_id: "77", campanha_id: "cp", conjunto_id: "cj", anuncio_id: "adA", criado_em: new Date(Date.now() - 86400000).toISOString(),
+    resumo: { ...R20, versoes: [{ id: "adA", nome: "A", texto: "a" }, { id: "adB", nome: "B", texto: "b" }] },
+  });
+  db.linhas("conversas").push({ id: "c1", contato_id: "k1" });
+  db.linhas("mensagens").push({ conversa_id: "c1", empresa_id: "emp", direcao: "entrada", texto: "Olá! Tenho interesse no imóvel código 118.", criado_em: new Date().toISOString() });
+  db.linhas("crm_clientes").push({ id: "f1", empresa_id: "emp", contato_id: "k1", etapa: "Visita agendada" });
+  const ins = (spend: string, c: string) => ({ data: [{ spend, impressions: "900", inline_link_clicks: "30", actions: [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: c }] }] });
+  let b = "ACTIVE";
+  const meta = (_c: string, corpo: any) => corpo ? {} : { cp: { effective_status: "ACTIVE", insights: { data: [{ reach: "700", frequency: "1.3" }] }, ads: { data: [{ id: "adA", effective_status: "ACTIVE", insights: ins("30", "6") }, { id: "adB", effective_status: b, insights: ins("25", "1") }] } } };
+  await comMeta(meta, async (p) => {
+    const escritos = () => p.filter((x) => x.metodo === "POST").map((x) => [x.caminho, x.corpo]);
+    await auditar(db as any, linha);
+    const a = () => db.linhas("trafego_anuncios")[0];
+    igual(escritos(), []);
+    igual([a().auditoria.sugestoes[0].versao, a().auditoria.crm], ["adB", { contatos: 1, qualificados: 1, visitas: 0 }]);
+    igual((await tratar(db as any, "dono", { empresa_id: "emp", acao: "aplicar", id: "a1", tipo: "pausar_anuncio" })).status, 404);
+    igual((await tratar(db as any, "dono", { empresa_id: "emp", acao: "aplicar", id: "a1", tipo: "pausar_versao" })).status, 200);
+    igual(escritos(), [["adB", { status: "PAUSED" }]]);
+    igual([a().auditoria.sugestoes.length, a().resumo.pausadas], [0, ["adB"]]);
+    p.length = 0;
+    await tratar(db as any, "dono", { empresa_id: "emp", acao: "auto", valor: true });
+    a().resumo.pausadas = [];
+    await auditar(db as any, db.linhas("trafego_contas")[0]);
+    igual(escritos(), [["adB", { status: "PAUSED" }]]);
+    igual(a().auditoria.feitas.length, 2);
+    b = "PAUSED";
+    p.length = 0;
+    await auditar(db as any, db.linhas("trafego_contas")[0]);
+    igual(escritos(), []);
+  });
+} });
+
+Deno.test({ name: "tráfego: duas versões no mesmo conjunto, com interesses de compra ou aluguel", ...opcoes, fn: async () => {
+  const db = banco();
+  await comMeta(normal, async (p) => {
+    igual((await tratar(db as any, "dono", { ...pedido, legenda_b: "Outro texto", imagem_b: "REVG" })).status, 200);
+    const de = (fim: string) => p.filter((x) => x.caminho.endsWith(fim)).map((x) => x.corpo);
+    igual([de("adsets").length, de("adimages").length, de("/ads").length], [1, 2, 2]);
+    igual(de("adcreatives").map((c) => c.object_story_spec.link_data.message), ["Oi", "Outro texto"]);
+    igual(de("adsets")[0].daily_budget, 2000);
+    const ints = de("adsets")[0].targeting.flexible_spec[0].interests.map((i: any) => i.name);
+    assert(ints.includes("Investimento imobiliário") && !ints.includes("Aluguel (imóveis)"));
+    igual(db.linhas("trafego_anuncios")[0].resumo.versoes.map((v: any) => v.nome), ["A", "B"]);
+    p.length = 0;
+    db.linhas("imoveis")[0].finalidade = "aluguel";
+    await tratar(db as any, "dono", { ...pedido, interesses: false });
+    igual(de("adsets")[0].targeting.flexible_spec, undefined);
+  });
+} });
+
+Deno.test("redator: aprende só com texto que teve resultado, do mais barato ao mais caro", () => {
+  const x = (id: string, gasto: number, conversas: number) => ({ resumo: { destino: "direct", versoes: [{ id, texto: "texto " + id }] }, auditoria: { versoes: [{ id, gasto, conversas }] } });
+  const r = anteriores([x("caro", 90, 3), x("barato", 20, 5), x("pouco", 5, 1), { resumo: {}, auditoria: null }]);
+  igual(r.map((t) => t.split("\n")[1]), ["texto barato", "texto caro"]);
+});

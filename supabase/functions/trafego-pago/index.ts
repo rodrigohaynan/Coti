@@ -1,5 +1,5 @@
 // Envia anúncios de imóveis para o Gerenciador de Anúncios da Meta. Só dono/admin.
-// POST { empresa_id, acao: "situacao" | "conectar" | "desconectar" | "publicacoes" | "criar" | "ligar" | "pausar" }
+// POST { empresa_id, acao: "situacao" | "conectar" | "desconectar" | "publicacoes" | "criar" | "ligar" | "pausar" | "textos" | "auditar" | "aplicar" | "auto" }
 import { clienteAdmin, CORS, json, papelNaEmpresa, usuarioDaRequisicao } from "../_shared/supabase.ts";
 import { tratar } from "./handler.ts";
 

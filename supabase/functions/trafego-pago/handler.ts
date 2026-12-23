@@ -3,50 +3,15 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { paginaDoImovel } from "../_shared/imoveis.ts";
 import { tokenLongo } from "../_shared/whatsapp.ts";
+import { aplicar, auditar, lerResultados, versoesDe } from "./auditoria.ts";
+import { ErroMeta, explicar, meta } from "./meta.ts";
+import { escrever } from "./redator.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
 type Saida = { status: number; dados: Qualquer };
 const ok = (dados: Qualquer): Saida => ({ status: 200, dados });
 const falha = (status: number, erro: string, mensagem: string, extra: Qualquer = {}): Saida => ({ status, dados: { erro, mensagem, ...extra } });
-
-// A API de anúncios aposenta versões mais rápido que a do WhatsApp
-const GRAPH = () => `${Deno.env.get("WA_GRAPH_BASE") ?? "https://graph.facebook.com"}/${Deno.env.get("ADS_GRAPH_VERSION") ?? "v26.0"}`;
-
-export class ErroMeta extends Error {
-  constructor(message: string, public codigo = 0, public sub = 0) {
-    super(message);
-  }
-}
-async function meta(caminho: string, token: string, dados?: Qualquer, metodo = dados ? "POST" : "GET"): Promise<Qualquer> {
-  const r = await fetch(`${GRAPH()}/${caminho}`, {
-    method: metodo,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    ...(dados ? { body: JSON.stringify(dados) } : {}),
-    signal: AbortSignal.timeout(40000),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok && !j.error) return j;
-  const e = j.error ?? {};
-  throw new ErroMeta([e.error_user_title, e.error_user_msg ?? e.message].filter(Boolean).join(": ") || `Erro HTTP ${r.status}`, e.code, e.error_subcode);
-}
-
-/** Traduz os erros mais comuns em algo que dá para resolver. */
-export function explicar(e: unknown): { erro: string; mensagem: string } {
-  const m = e instanceof ErroMeta ? e : new ErroMeta(String((e as Error)?.message ?? e));
-  if (m.sub === 1885183 || /development mode|modo de desenvolvimento/i.test(m.message)) {
-    return { erro: "app_dev", mensagem: "A Meta só aceita anúncios quando o app está publicado, e o seu ainda está em modo de desenvolvimento. No painel do app na Meta, abra Publicar, conclua o que ela pedir e tente de novo." };
-  }
-  if ([102, 190].includes(m.codigo)) return { erro: "token", mensagem: "A Meta não aceitou o acesso: o token venceu ou não foi copiado inteiro. Conecte de novo em Integrações." };
-  if ([10, 200, 294].includes(m.codigo) || (m.codigo >= 200 && m.codigo < 300)) {
-    return { erro: "permissao", mensagem: `O token não tem permissão para isso. Gere outro com as permissões pedidas em Integrações. (${m.message})` };
-  }
-  if ([4, 17, 32, 613].includes(m.codigo) || m.codigo === 80004) return { erro: "limite", mensagem: "A Meta pediu para esperar um pouco. Tente de novo em alguns minutos." };
-  if (/beneficiary|payer|benefici|pagador/i.test(m.message)) {
-    return { erro: "beneficiario", mensagem: "A Meta pede quem paga e quem se beneficia dos anúncios no Brasil. Defina isso nas configurações da conta, no Gerenciador, e tente de novo." };
-  }
-  return { erro: "meta", mensagem: `A Meta recusou: ${m.message}` };
-}
 
 const ESTADOS: Record<string, string> = {
   AC: "Acre", AL: "Alagoas", AP: "Amapa", AM: "Amazonas", BA: "Bahia", CE: "Ceara", DF: "Distrito Federal", ES: "Espirito Santo", GO: "Goias",
@@ -67,6 +32,12 @@ export async function acharCidade(token: string, cidade: string, uf: string): Pr
 
 const PRECISA = ["ads_management", "pages_show_list", "pages_read_engagement"];
 const DESTINOS = ["direct", "whatsapp", "site"] as const;
+// Quem demonstra interesse em imóveis, pelos códigos da própria Meta
+const COMUNS = [["6014552641654", "zap imóveis"], ["6002986908368", "Casa (imóveis)"], ["6003103732434", "Apartamento (imóveis)"]];
+const INTERESSES: Record<string, string[][]> = {
+  venda: [...COMUNS, ["6003174415534", "Comprador de primeiro imóvel"], ["6003693537583", "Propriedade de imóveis"], ["6003446239080", "Investimento imobiliário"]],
+  aluguel: [...COMUNS, ["6003328429697", "Aluguel (imóveis)"]],
+};
 const POSICOES: Record<string, string[]> = { feed: ["stream", "profile_feed", "explore_home"], story: ["story", "reels"] };
 
 async function conectar(db: SupabaseClient, empresa: string, corpo: Qualquer): Promise<Saida> {
@@ -126,7 +97,7 @@ export function validar(c: Qualquer): string | null {
   if (![0, 20, 40, 80].includes(c.raio)) return "Escolha a região do anúncio.";
   if (!c.publicacao_id && !c.imagem) return "Falta a imagem do anúncio.";
   if (c.publicacao_id && !/^\d{5,30}$/.test(c.publicacao_id)) return "Escolha uma publicação do Instagram.";
-  if (c.imagem && (c.imagem.length > 9_000_000 || !/^[A-Za-z0-9+/=]+$/.test(c.imagem))) return "A imagem do anúncio não é válida.";
+  for (const i of [c.imagem, c.imagem_b]) if (i && (i.length > 9_000_000 || !/^[A-Za-z0-9+/=]+$/.test(i))) return "A imagem do anúncio não é válida.";
   return null;
 }
 
@@ -135,10 +106,11 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
     destino: String(corpo.destino ?? ""), diaria: Number(corpo.diaria), dias: Number(corpo.dias), idade_min: Number(corpo.idade_min ?? 25), raio: Number(corpo.raio ?? 0),
     formato: corpo.formato === "story" ? "story" : "feed", legenda: String(corpo.legenda ?? "").trim().slice(0, 2200), titulo: String(corpo.titulo ?? "").trim().slice(0, 90),
     imagem: String(corpo.imagem ?? ""), publicacao_id: String(corpo.publicacao_id ?? ""),
+    legenda_b: String(corpo.legenda_b ?? "").trim().slice(0, 2200), imagem_b: String(corpo.imagem_b ?? ""), interesses: corpo.interesses !== false,
   };
   const errado = validar(c);
   if (errado) return falha(400, "dados", errado);
-  const { data: imovel } = await db.from("imoveis").select("id, codigo, titulo, cidade, uf").eq("empresa_id", empresa).eq("id", String(corpo.imovel_id ?? "")).maybeSingle();
+  const { data: imovel } = await db.from("imoveis").select("id, codigo, titulo, cidade, uf, finalidade").eq("empresa_id", empresa).eq("id", String(corpo.imovel_id ?? "")).maybeSingle();
   if (!imovel) return falha(404, "imovel", "Imóvel não encontrado.");
   const { data: emp } = await db.from("empresas").select("config").eq("id", empresa).maybeSingle();
   const pagina = paginaDoImovel(emp?.config?.site, imovel.codigo);
@@ -168,12 +140,16 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
 
   let campanha = "";
   try {
-    let hash = "";
-    if (!c.publicacao_id) {
-      const { images } = await meta(`${act}/adimages`, token, { bytes: c.imagem });
-      hash = (Object.values(images ?? {})[0] as Qualquer)?.hash;
-      if (!hash) throw new ErroMeta("a imagem não foi aceita.");
-    }
+    const subir = async (bytes: string): Promise<string> => {
+      const { images } = await meta(`${act}/adimages`, token, { bytes });
+      const h = (Object.values(images ?? {})[0] as Qualquer)?.hash;
+      if (!h) throw new ErroMeta("a imagem não foi aceita.");
+      return h;
+    };
+    const hash = c.publicacao_id ? "" : await subir(c.imagem);
+    // Segunda versão no mesmo conjunto: a verba é a mesma, dividida entre as duas
+    const pecas = [{ nome: "A", texto: c.legenda, hash }];
+    if (!c.publicacao_id && c.legenda_b) pecas.push({ nome: "B", texto: c.legenda_b, hash: c.imagem_b ? await subir(c.imagem_b) : hash });
     campanha = (await meta(`${act}/campaigns`, token, {
       name: nome, objective: conversa ? "OUTCOME_ENGAGEMENT" : "OUTCOME_TRAFFIC", status: "PAUSED", special_ad_categories: [], is_adset_budget_sharing_enabled: false,
     })).id;
@@ -189,27 +165,32 @@ async function criar(db: SupabaseClient, empresa: string, linha: Qualquer, corpo
       targeting: {
         geo_locations: { cities: [local], location_types: ["home", "recent"] }, age_min: c.idade_min, age_max: 65,
         publisher_platforms: ["instagram"], ...(c.publicacao_id ? {} : { instagram_positions: POSICOES[c.formato] }),
+        ...(c.interesses ? { flexible_spec: [{ interests: (INTERESSES[imovel.finalidade] ?? INTERESSES.venda).map(([id, name]) => ({ id, name })) }] } : {}),
         targeting_automation: { advantage_audience: 0 },
       },
     })).id;
-    const criativo = async (comBoasVindas: boolean) =>
+    const criativo = async (v: { texto: string; hash: string }, comBoasVindas: boolean): Promise<string> =>
       (await meta(`${act}/adcreatives`, token, c.publicacao_id
         ? { name: nome, object_id: d.pagina_id, instagram_user_id: d.instagram_id, source_instagram_media_id: c.publicacao_id, call_to_action: botao }
         : {
           name: nome,
           object_story_spec: {
             page_id: d.pagina_id, instagram_user_id: d.instagram_id,
-            link_data: { message: c.legenda, name: c.titulo || imovel.titulo, link, image_hash: hash, call_to_action: botao, ...(comBoasVindas ? { page_welcome_message: boasVindas } : {}) },
+            link_data: { message: v.texto, name: c.titulo || imovel.titulo, link, image_hash: v.hash, call_to_action: botao, ...(comBoasVindas ? { page_welcome_message: boasVindas } : {}) },
           },
         })).id;
-    const id = await criativo(conversa).catch((e) => {
-      // A saudação pronta é um extra: se a Meta não gostar dela, o anúncio segue sem
-      if (conversa && !c.publicacao_id && /welcome|greeting|sauda|boas-vindas/i.test(String(e?.message))) return criativo(false);
-      throw e;
-    });
-    const anuncio = (await meta(`${act}/ads`, token, { name: nome, adset_id: conjunto, creative: { creative_id: id }, status: "PAUSED" })).id;
-
-    const resumo = { destino: c.destino, diaria: c.diaria, dias: c.dias, raio: c.raio, cidade: cidade.name, formato: c.publicacao_id ? "publicacao" : c.formato };
+    const versoes: Qualquer[] = [];
+    for (const v of pecas) {
+      const id = await criativo(v, conversa).catch((e) => {
+        // A saudação pronta é um extra: se a Meta não gostar dela, o anúncio segue sem
+        if (conversa && !c.publicacao_id && /welcome|greeting|sauda|boas-vindas/i.test(String(e?.message))) return criativo(v, false);
+        throw e;
+      });
+      const criado = await meta(`${act}/ads`, token, { name: pecas.length > 1 ? `${nome.slice(0, 110)} · ${v.nome}` : nome, adset_id: conjunto, creative: { creative_id: id }, status: "PAUSED" });
+      versoes.push({ id: criado.id, nome: v.nome, texto: v.texto });
+    }
+    const anuncio = versoes[0].id;
+    const resumo = { destino: c.destino, diaria: c.diaria, dias: c.dias, raio: c.raio, cidade: cidade.name, formato: c.publicacao_id ? "publicacao" : c.formato, versoes };
     const id_ = crypto.randomUUID();
     await db.from("trafego_anuncios").insert({ id: id_, empresa_id: empresa, imovel_id: imovel.id, conta_id: d.conta_id, campanha_id: campanha, conjunto_id: conjunto, anuncio_id: anuncio, resumo });
     return ok({ id: id_, campanha_id: campanha, link: gerenciador(d.conta_id, campanha), resumo });
@@ -228,13 +209,15 @@ async function ligar(db: SupabaseClient, linha: Qualquer, a: Qualquer): Promise<
   const aviso = await alerta(linha);
   if (aviso) return falha(400, "conta", aviso);
   // Já rodou? Então vale o prazo que estava valendo, para não gastar além do combinado
-  const { insights } = await meta(`${a.anuncio_id}?fields=${encodeURIComponent("insights.date_preset(maximum){spend}")}`, token);
+  const { insights } = await meta(`${a.campanha_id}?fields=${encodeURIComponent("insights.date_preset(maximum){spend}")}`, token);
   const jaRodou = !!a.resumo?.ligado_em || Number(insights?.data?.[0]?.spend ?? 0) > 0;
   const fim = jaRodou ? fimDe(a) : new Date(Date.now() + a.resumo.dias * 86400000).toISOString();
   if (Date.parse(fim) <= Date.now()) return falha(400, "terminou", "O período deste anúncio já terminou. Envie um novo pelo imóvel.");
   // A campanha é a última: se algo falhar antes, nada vai ao ar
   await meta(a.conjunto_id, token, { status: "ACTIVE", ...(jaRodou ? {} : { end_time: fim }) });
-  await meta(a.anuncio_id, token, { status: "ACTIVE" });
+  // Versão pausada pela auditoria continua pausada
+  const pausadas: string[] = a.resumo?.pausadas ?? [];
+  for (const v of versoesDe(a)) if (!pausadas.includes(v.id)) await meta(v.id, token, { status: "ACTIVE" });
   await meta(a.campanha_id, token, { status: "ACTIVE" });
   await gravarResumo(db, a, { fim, ligado_em: a.resumo?.ligado_em ?? new Date().toISOString() });
   return ok({ fim });
@@ -248,10 +231,6 @@ async function pausar(db: SupabaseClient, linha: Qualquer, a: Qualquer): Promise
 export const gerenciador = (conta: string, campanha: string) =>
   `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${conta}&selected_campaign_ids=${campanha}`;
 
-const SITUACAO: Record<string, string> = {
-  ACTIVE: "No ar", PAUSED: "Pausado", CAMPAIGN_PAUSED: "Pausado", ADSET_PAUSED: "Pausado", PENDING_REVIEW: "Em análise", IN_PROCESS: "Em análise", PREAPPROVED: "Em análise",
-  DISAPPROVED: "Reprovado", WITH_ISSUES: "Com problema", PENDING_BILLING_INFO: "Falta pagamento", ARCHIVED: "Arquivado", DELETED: "Apagado",
-};
 /** O que impede a conta de veicular, mesmo com o anúncio ligado. null = tudo certo ou não deu para saber. */
 export function alertaDaConta(c: Qualquer): string | null {
   if (c.account_status === 2) return "A Meta desativou esta conta de anúncios. Veja o motivo no Gerenciador.";
@@ -276,26 +255,19 @@ async function alerta(linha: Qualquer): Promise<string | null> {
 async function enviados(db: SupabaseClient, empresa: string, linha: Qualquer) {
   const { data } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).order("criado_em", { ascending: false }).limit(25);
   const lista = (data ?? []) as Qualquer[];
-  let vivo: Qualquer = {}, erro: Qualquer = null;
-  if (lista.length) {
-    try {
-      const campos = "effective_status,insights.date_preset(maximum){spend,reach,inline_link_clicks,actions}";
-      vivo = await meta(`?ids=${lista.map((a) => a.anuncio_id).join(",")}&fields=${encodeURIComponent(campos)}`, linha.access_token);
-    } catch (e) {
-      erro = explicar(e);
-    }
+  let vivo = new Map<string, Qualquer>(), erro: Qualquer = null;
+  try {
+    vivo = await lerResultados(linha.access_token, lista);
+  } catch (e) {
+    erro = explicar(e);
   }
   return {
     erro,
-    anuncios: lista.map((a) => {
-      const m = vivo[a.anuncio_id], i = m?.insights?.data?.[0];
-      const conversas = i?.actions?.find((x: Qualquer) => x.action_type === "onsite_conversion.messaging_conversation_started_7d")?.value;
-      return {
-        id: a.id, fim: a.resumo?.ligado_em ? fimDe(a) : null, imovel_id: a.imovel_id, criado_em: a.criado_em, resumo: a.resumo, link: gerenciador(a.conta_id, a.campanha_id),
-        situacao: m ? SITUACAO[m.effective_status] ?? m.effective_status : null,
-        gasto: Number(i?.spend ?? 0), alcance: Number(i?.reach ?? 0), cliques: Number(i?.inline_link_clicks ?? 0), conversas: Number(conversas ?? 0),
-      };
-    }),
+    anuncios: lista.map((a) => ({
+      id: a.id, fim: a.resumo?.ligado_em ? fimDe(a) : null, imovel_id: a.imovel_id, criado_em: a.criado_em, link: gerenciador(a.conta_id, a.campanha_id),
+      resumo: { ...a.resumo, versoes: undefined }, auditoria: a.auditoria,
+      ...(vivo.get(a.campanha_id) ?? { situacao: null, versoes: [], gasto: 0, alcance: 0, cliques: 0, conversas: 0 }),
+    })),
   };
 }
 
@@ -320,6 +292,38 @@ export async function tratar(db: SupabaseClient, papel: string | null, corpo: Qu
       return ok({
         publicacoes: ((data ?? []) as Qualquer[]).map((m) => ({ id: m.id, legenda: String(m.caption ?? "").slice(0, 120), imagem: m.thumbnail_url ?? m.media_url ?? null, quando: m.timestamp })),
       });
+    }
+    if (corpo.acao === "auto") {
+      await db.from("trafego_contas").update({ dados: { ...linha.dados, auto: corpo.valor === true } }).eq("empresa_id", empresa);
+      return ok({ auto: corpo.valor === true });
+    }
+    if (corpo.acao === "auditar") {
+      await auditar(db, linha);
+      return ok({ ok: true });
+    }
+    if (corpo.acao === "aplicar") {
+      const { data: a } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).eq("id", String(corpo.id ?? "")).maybeSingle();
+      const s = a?.auditoria?.sugestoes?.find((x: Qualquer) => x.tipo === corpo.tipo && x.tipo !== "dica");
+      if (!s) return falha(404, "sugestao", "Essa sugestão não vale mais. Atualize a lista.");
+      await aplicar(db, linha.access_token, a, s);
+      const auditoria = {
+        ...a.auditoria, sugestoes: a.auditoria.sugestoes.filter((x: Qualquer) => x !== s),
+        feitas: [...(a.auditoria.feitas ?? []), { em: new Date().toISOString(), texto: s.texto }].slice(-5),
+      };
+      await db.from("trafego_anuncios").update({ auditoria }).eq("id", a.id);
+      return ok({ ok: true });
+    }
+    if (corpo.acao === "textos") {
+      const { data: imovel } = await db.from("imoveis").select("*").eq("empresa_id", empresa).eq("id", String(corpo.imovel_id ?? "")).maybeSingle();
+      if (!imovel) return falha(404, "imovel", "Imóvel não encontrado.");
+      const { data: liberada } = await db.from("ia_empresas").select("empresa_id").eq("empresa_id", empresa).maybeSingle();
+      if (!liberada) return falha(403, "ia", "A IA não está liberada para esta empresa.");
+      try {
+        return ok(await escrever(db, empresa, imovel, corpo.mostrar_preco !== false));
+      } catch (e) {
+        console.error("textos", e);
+        return falha(502, "ia", "A IA não respondeu agora. Você pode escrever o texto ou tentar de novo.");
+      }
     }
     if (corpo.acao === "ligar" || corpo.acao === "pausar") {
       const { data: a } = await db.from("trafego_anuncios").select("*").eq("empresa_id", empresa).eq("id", String(corpo.id ?? "")).maybeSingle();

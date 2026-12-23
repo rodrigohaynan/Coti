@@ -127,7 +127,11 @@ class Consulta {
     return this;
   }
   ilike(c: string, v: string) {
-    this.filtros.push((r) => String(r[c]).toLowerCase() === v.toLowerCase());
+    const [ini, fim, meio] = [v.startsWith("%"), v.endsWith("%"), v.replace(/^%|%$/g, "").toLowerCase()];
+    this.filtros.push((l) => {
+      const t = String(l[c] ?? "").toLowerCase();
+      return ini && fim ? t.includes(meio) : ini ? t.endsWith(meio) : fim ? t.startsWith(meio) : t === meio;
+    });
     return this;
   }
   delete() {
