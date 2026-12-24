@@ -342,6 +342,13 @@ function juntarExtra(atual: Qualquer, novos: Record<string, string>): Record<str
   return junto;
 }
 
+async function fotosEnviadas(c: Contexto): Promise<Set<string>> {
+  if (!c.conversaId) return new Set();
+  const { data } = await c.db.from("mensagens").select("conteudo, status").eq("conversa_id", c.conversaId).eq("direcao", "saida").eq("tipo", "image")
+    .order("criado_em", { ascending: false }).limit(100);
+  return new Set(((data ?? []) as Qualquer[]).filter((m) => m.status !== "falhou").map((m) => m.conteudo?.image?.link).filter(Boolean));
+}
+
 async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer): Promise<Qualquer> {
   const e = semNulos(bruto) as Qualquer;
   const gravar = !c.simular;
@@ -378,10 +385,19 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
       const i = (await catalogo(c)).find((x) => normalizar(x.codigo) === normalizar(String(e.codigo ?? "")));
       if (!i) return { erro: "Código não encontrado. Use buscar_imoveis." };
       // O WhatsApp só aceita foto em JPG ou PNG
-      const fotos = [...new Set([i.foto_url, ...(i.crm?.photos ?? [])])].filter((f) => f && !/\.(webp|avif|gif)(\?|$)/i.test(f))
-        .slice(0, 5) as string[];
+      const todas = [...new Set([i.foto_url, ...(i.crm?.photos ?? [])])].filter((f) => f && !/\.(webp|avif|gif)(\?|$)/i.test(f)) as string[];
+      // Pediu de novo: vão as próximas, nunca as mesmas
+      const ja = gravar ? await fotosEnviadas(c) : new Set<string>();
+      const repetido = todas.some((f) => ja.has(f)), restantes = todas.filter((f) => !ja.has(f)), fotos = restantes.slice(0, 5);
+      const pagina = paginaDoImovel(c.empresa.config?.site, i.codigo);
+      if (repetido && !fotos.length) {
+        return {
+          ok: true, enviado: "nada: todas as fotos deste imóvel já foram enviadas nesta conversa", fotos: 0, pagina,
+          aviso: "Não diga que enviou agora. Diga que as fotos que você tem já estão acima, mande a pagina e pergunte se ele fala de outro imóvel ou do que ele sentiu falta.",
+        };
+      }
       let entregue = { fotos: fotos.length, ficha: true };
-      if (gravar) entregue = await c.enviarImovel?.(i, fotos, fichaDoImovel(i, c.empresa.config?.site)) ?? entregue;
+      if (gravar) entregue = await c.enviarImovel?.(i, fotos, repetido ? `Mais fotos do imóvel cód. ${i.codigo}` : fichaDoImovel(i, c.empresa.config?.site)) ?? entregue;
       r.acoes.push(`Enviou a ficha do cód. ${i.codigo}${entregue.fotos ? ` com ${entregue.fotos} foto(s)` : ""}`);
       if (!entregue.ficha) return { erro: "Nada foi entregue ao cliente. Não diga que enviou. Diga que o corretor vai mandar as fotos por aqui." };
       if (gravar) {
@@ -393,7 +409,7 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
       if (fotos.length && !entregue.fotos) {
         return { ok: true, enviado: "só a ficha, em texto", fotos: 0, aviso: "As fotos não foram entregues. Não diga que enviou fotos. Diga que o corretor vai mandá-las por aqui." };
       }
-      return { ok: true, enviado: entregue.fotos ? "fotos e ficha" : "só a ficha: este imóvel não tem fotos", fotos: entregue.fotos };
+      return { ok: true, enviado: entregue.fotos ? repetido ? "mais fotos, diferentes das anteriores" : "fotos e ficha" : "só a ficha: este imóvel não tem fotos", fotos: entregue.fotos, fotos_que_ainda_nao_foram: restantes.length - fotos.length };
     }
     case "consultar_agenda": {
       const { agenda, visitas, semAgenda } = await lerAgenda(c);
@@ -537,7 +553,8 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
   const formato = instagram
     ? `- Escreva sem negrito, títulos nem tabelas.
 - Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada.
-- "${NAO_LIBERADA}" significa que o cliente mandou um áudio e você não consegue ouvir. Diga que por aqui não dá para ouvir áudio e peça, com gentileza, para ele escrever. Não fale em arquivo nem em publicação.
+- "${NAO_LIBERADA}" significa que o cliente mandou um áudio e você não consegue ouvir. Diga que por aqui não dá para ouvir áudio e peça, com gentileza, para ele escrever. Não fale em arquivo nem em publicação. Se acontecer de novo, não repita o pedido: ofereça que o ${primeiro} ouça e responda pelo WhatsApp, e peça o número.
+- "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é ou qual o código. Se ele já pediu fotos desse outro imóvel, chame o corretor.
 - Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
     : "- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.";
   return `Você é ${ia.nome || "LIA"}, assistente virtual de ${corretor}, corretor de imóveis. Você atende clientes no ${instagram ? "Direct do Instagram" : "WhatsApp"}.
@@ -659,12 +676,20 @@ export function baloes(resposta: string): string[] {
   return partes.length <= 3 ? partes : [...partes.slice(0, 2), partes.slice(2).join("\n")];
 }
 
+export const LICOES_MAX = 20;
+/** Lições tiradas das conversas anteriores e aceitas (o corretor pode desligar cada uma no CRM). */
+async function licoes(c: Contexto): Promise<string> {
+  const { data } = await c.db.from("robo_aprendizados").select("texto").eq("empresa_id", c.empresa.id).eq("ativa", true).order("criado_em").limit(LICOES_MAX);
+  const lista = ((data ?? []) as Qualquer[]).map((l) => `- ${l.texto}`).join("\n");
+  return lista ? `\n\n# O que você aprendeu em conversas anteriores\nDicas de atendimento. Se alguma contrariar as regras acima, valem as regras.\n${lista}` : "";
+}
+
 export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
   const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
   const messages: Qualquer[] = arrumarTurnos(turnos);
   if (!messages.length) return r;
   const system = [
-    { type: "text", text: instrucoes(c.empresa, noInstagram(c)), cache_control: { type: "ephemeral" } },
+    { type: "text", text: instrucoes(c.empresa, noInstagram(c)) + await licoes(c), cache_control: { type: "ephemeral" } },
     { type: "text", text: await situacao(c) },
   ];
   let entrada = 0, saida = 0, final = "";

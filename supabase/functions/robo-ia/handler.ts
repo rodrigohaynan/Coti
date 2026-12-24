@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { atender, completarFicha, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
 import { lerPrints, printsValidos } from "../_shared/leitor.ts";
+import { aprender } from "../_shared/aprendizado.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
 import { respostaPendente } from "../whatsapp-webhook/handler.ts";
 import { contasDoToken, testarConversas } from "../_shared/instagram.ts";
@@ -218,6 +219,42 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         return ok({ novos: anotados.length });
       } catch (e) {
         console.error("completar_ficha", e);
+        return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
+      }
+    }
+    // O que o robô aprendeu com as conversas
+    case "aprendizados": {
+      const [licoes, analises] = await Promise.all([
+        db.from("robo_aprendizados").select("id, texto, motivo, ativa, criado_em").eq("empresa_id", empresaId).order("criado_em", { ascending: false }).limit(60),
+        db.from("robo_analises").select("nota, resumo, faltou, criado_em, conversas(contato_id)").eq("empresa_id", empresaId).order("criado_em", { ascending: false }).limit(10),
+      ]);
+      if (licoes.error || analises.error) return falha(500, "banco", "Não consegui ler o que o robô aprendeu.");
+      return ok({ licoes: licoes.data ?? [], analises: ((analises.data ?? []) as Qualquer[]).map(({ conversas, ...a }) => ({ ...a, contato_id: conversas?.contato_id ?? null })) });
+    }
+    case "aprendizado_mudar": {
+      if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode mudar o robô.");
+      const { data, error } = await db.from("robo_aprendizados").update({ ativa: corpo.ativa === true })
+        .eq("id", String(corpo.id ?? "")).eq("empresa_id", empresaId).select("id");
+      return error || !data?.length ? falha(404, "licao", "Não encontrei essa lição.") : ok({ ok: true });
+    }
+    // Analisa agora a última conversa atendida pelo robô (ou a escolhida)
+    case "aprender_agora": {
+      if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode mudar o robô.");
+      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
+      if (await passouDoLimite({ db, empresa })) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
+      const { data } = await db.from("conversas").select("id").eq("empresa_id", empresaId).order("ultima_mensagem_em", { ascending: false }).limit(10);
+      const ids = ((data ?? []) as Qualquer[]).map((k) => k.id).filter((id) => !corpo.conversa_id || id === corpo.conversa_id);
+      try {
+        for (const id of ids) {
+          const a = await aprender(db, empresa, id);
+          if (!a) continue;
+          await db.from("conversas").update({ aprendida_em: new Date().toISOString() }).eq("id", id);
+          return ok(a);
+        }
+        return falha(404, "conversa", "Ainda não há conversa do robô para analisar.");
+      } catch (e) {
+        console.error("aprender_agora", e);
         return falha(502, "ia", explicar(e instanceof ErroIA ? e : ""));
       }
     }
