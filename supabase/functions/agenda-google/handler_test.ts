@@ -70,6 +70,12 @@ Deno.test({ name: "agenda google: liga, cria, muda, cancela e apaga sem duplicar
     visita.status = "Confirmada";
     await sincronizarTudo(db as any);
     igual(eventos.size, 1);
+    db.linhas("crm_lembretes").push({ id: "le-1", empresa_id: "emp", texto: "Ligar para a Ana", data: dia, hora: "09:00:00", cancelado: false, cliente_id: "f" });
+    await sincronizarTudo(db as any);
+    igual([eventos.size, eventos.get("le1").summary, eventos.get("le1").end.dateTime], [2, "⏰ Ligar para a Ana", `${dia}T09:15:00`]);
+    db.linhas("crm_lembretes")[0].cancelado = true;
+    await sincronizarTudo(db as any);
+    igual(eventos.size, 1);
     db.tabelas.crm_visitas = [];
     await sincronizarTudo(db as any);
     igual([eventos.size, db.linhas("agenda_google_eventos").length], [0, 0]);

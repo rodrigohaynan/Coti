@@ -7,6 +7,7 @@ Deno.env.set("WA_APP_SECRET", "segredo");
 Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
 Deno.env.set("WA_ATRASO_DIGITANDO", "0.01"); // 6 s viram 60 ms
 const { tratarRequisicao } = await import("./handler.ts");
+const { avisarLembretes, instante, linkWhatsApp } = await import("../_shared/lembretes.ts");
 
 let db: BancoFalso, tokenVencido = false;
 let enviados: any[], pedidos: any[], avisos: any[], roteiro: any[], demora: number;
@@ -208,4 +209,64 @@ Deno.test({ name: "clientes esperando, anotação, telefone repetido e IA fora d
   roteiro = [() => new Response("{}", { status: 400 })];
   await chega("oi");
   igual(textos(), ["Não consegui fazer isso agora. Pode repetir daqui a pouco?"]);
+} });
+
+Deno.test({ name: "lembrete: cria, avisa uma vez no WhatsApp com a mensagem pronta e respeita as 24 horas", ...opcoes, fn: async () => {
+  await preparar();
+  igual(instante("2026-12-28", "09:00", "America/Cuiaba"), "2026-12-28T13:00:00.000Z");
+  igual(linkWhatsApp("(67) 9135-6305", "Oi!"), "https://wa.me/5567991356305?text=Oi!");
+  igual(linkWhatsApp("(67) 3355-1000", "a"), "https://wa.me/556733551000?text=a");
+  let r: any[] = [];
+  const guarda = (proximo: any) => (c: any) => (r.push(...resultados(c)), proximo);
+  roteiro = [
+    usa(["criar_lembrete", { texto: "Lembrar o Danilo da visita", data: dia(2), cliente_id: "cl", mensagem_cliente: "Bom dia, Danilo! Nossa visita é às 14h." }], ["criar_lembrete", { texto: "x", data: dia(-1) }], ["criar_lembrete", { texto: "Outro", data: dia(3), hora: "8:30" }]),
+    guarda(usa(["ver_lembretes", {}])),
+    guarda(texto("Criado.")),
+  ];
+  await chega("lembrar o Danilo depois de amanhã");
+  assert(r[0].ok && r[1].erro.includes("passou"));
+  igual(r[3].lembretes.length, 2);
+  const l = () => db.linhas("crm_lembretes");
+  igual([l()[0].hora, l()[1].hora], ["09:00", "08:30"]);
+  enviados = [], avisos = [];
+  await avisarLembretes(db as any);
+  igual(enviados.length, 0); // ainda não é hora
+  l()[0].quando = new Date(Date.now() - 1000).toISOString();
+  await Promise.all([avisarLembretes(db as any), avisarLembretes(db as any)]);
+  igual([enviados.length, avisos.length], [1, 1]);
+  assert(textos()[0].includes("Lembrar o Danilo") && textos()[0].includes("wa.me/5567999990000?text=Bom%20dia"));
+  l()[1].quando = new Date(Date.now() - 1000).toISOString();
+  conversa().ultima_entrada_em = new Date(Date.now() - 25 * 3600e3).toISOString();
+  await avisarLembretes(db as any);
+  igual([enviados.length, avisos.length], [1, 2]); // fora da janela: só o aviso no celular
+} });
+
+Deno.test({ name: "mensagem ao cliente só com ok e dentro das 24 horas; disse que fez sem fazer é corrigido", ...opcoes, fn: async () => {
+  await preparar();
+  db.linhas("contatos").push({ id: "k", empresa_id: "emp", wa_id: "5567999990000" });
+  db.linhas("crm_clientes")[0].contato_id = "k";
+  db.linhas("conversas").push({ id: "cc", empresa_id: "emp", contato_id: "k", canal_id: "canal", status: "bot", ultima_entrada_em: new Date().toISOString() });
+  let r: any[] = [];
+  const guarda = (proximo: any) => (c: any) => (r.push(...resultados(c)), proximo);
+  roteiro = [usa(["mandar_mensagem", { cliente_id: "cl", texto: "A visita mudou para as 14h." }]), guarda(texto("Posso enviar?"))];
+  await chega("avisa o Danilo");
+  const paraCliente = () => enviados.filter((e) => e.to === "5567999990000");
+  igual(paraCliente().length, 0);
+  roteiro = [usa(["confirmar", {}]), guarda(texto("Enviada."))];
+  await chega("pode");
+  igual([paraCliente().length, r.at(-1).ok], [1, true]);
+  db.linhas("conversas").find((c) => c.id === "cc")!.ultima_entrada_em = new Date(Date.now() - 25 * 3600e3).toISOString();
+  roteiro = [usa(["mandar_mensagem", { cliente_id: "cl", texto: "Oi" }]), guarda(texto("Use o link."))];
+  await chega("avisa de novo");
+  assert(r.at(-1).erro.includes("24 horas") && r.at(-1).link.includes("wa.me"));
+
+  enviados = [];
+  roteiro = [
+    texto("Anotei na ficha dele!"),
+    (c: any) => (assert(ultimoTurno(c).content.at(-1).text.includes("nada foi gravado")), usa(["salvar_cliente", { cliente_id: "cl", cidade: "Dourados" }])),
+    texto("Anotado na ficha do Danilo.\n\nMais alguma coisa?"),
+  ];
+  await chega("anota que o Danilo quer Dourados");
+  igual(textos(), ["Anotado na ficha do Danilo.\n\nMais alguma coisa?"]); // um balão só
+  igual(db.linhas("crm_clientes")[0].dados.city, "Dourados");
 } });
