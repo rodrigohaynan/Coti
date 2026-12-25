@@ -289,3 +289,16 @@ Deno.test({ name: "ficha única: vê as conversas dos dois canais e une cadastro
   await chega("pode");
   igual(uniu()[0].args, { p_fica: "cl", p_sai: "dup" });
 } });
+
+Deno.test({ name: "reação do cliente fica no histórico, sem virar última mensagem, não lida nem aviso", ...opcoes, fn: async () => {
+  await preparar();
+  roteiro = [texto("Olá!")];
+  await chega("Oi", "5567988887777");
+  const k = db.linhas("conversas").find((c) => db.linhas("contatos").find((x) => x.id === c.contato_id)?.wa_id === "5567988887777")!;
+  const antes = { ...k };
+  enviados = [], avisos = [];
+  await chega({ type: "reaction", reaction: { message_id: "out.1", emoji: "❤️" } }, "5567988887777");
+  igual([k.ultima_mensagem, k.nao_lidas, k.ultima_entrada_em], [antes.ultima_mensagem, antes.nao_lidas, antes.ultima_entrada_em]);
+  igual([enviados.length, avisos.length], [0, 0]);
+  igual(db.linhas("mensagens").at(-1)!.conteudo.reaction.emoji, "❤️");
+} });
