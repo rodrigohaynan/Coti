@@ -188,6 +188,7 @@ Deno.test({ name: "auditoria: sugere sem mexer; no automático pausa a pior e nu
   db.linhas("trafego_anuncios").push({ id: "a0", empresa_id: "emp", campanha_id: "velha", anuncio_id: "x", resumo: R20, criado_em: "2026-01-01" });
   db.linhas("conversas").push({ id: "c1", contato_id: "k1" });
   db.linhas("mensagens").push({ conversa_id: "c1", empresa_id: "emp", direcao: "entrada", texto: "Olá! Tenho interesse no imóvel código 118.", criado_em: new Date().toISOString() });
+  db.linhas("contatos").push({ id: "k1", empresa_id: "emp", cliente_id: "f1" });
   db.linhas("crm_clientes").push({ id: "f1", empresa_id: "emp", contato_id: "k1", etapa: "Visita agendada" });
   const ins = (spend: string, c: string) => ({ data: [{ spend, impressions: "900", inline_link_clicks: "30", actions: [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: c }] }] });
   let b = "ACTIVE";

@@ -119,15 +119,19 @@ export const chaveFone = (v: string) => {
   if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
   return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : "";
 };
+/** A ficha do contato. A mesma pessoa pode ter vários contatos (WhatsApp e Instagram) numa ficha só. */
+export async function fichaDoContato(db: SupabaseClient, empresaId: string, contatoId: string, campos = "id, nome, telefone, etapa, dados") {
+  const { data: k } = await db.from("contatos").select("cliente_id").eq("id", contatoId).maybeSingle();
+  const q = db.from("crm_clientes").select(campos).eq("empresa_id", empresaId);
+  return await (k?.cliente_id ? q.eq("id", k.cliente_id) : q.eq("contato_id", contatoId)).maybeSingle() as { data: Qualquer; error: Qualquer };
+}
 async function ficha(c: Contexto): Promise<Qualquer | null> {
   if (!c.contato) return null;
-  const buscar = () =>
-    c.db.from("crm_clientes").select("id, nome, telefone, etapa, dados")
-      .eq("empresa_id", c.empresa.id).eq("contato_id", c.contato!.id).maybeSingle();
+  const buscar = () => fichaDoContato(c.db, c.empresa.id, c.contato!.id);
   const { data, error } = await buscar();
   if (data || error) return data ?? null;
   if (c.simular) return null;
-  // Cliente já cadastrado à mão com o mesmo telefone
+  // Cliente já cadastrado à mão com o mesmo telefone. Ficha igual de outro canal, o banco junta (crm_juntar_iguais)
   const { data: soltos } = await c.db.from("crm_clientes").select("id, telefone, contato_id").eq("empresa_id", c.empresa.id);
   const meu = chaveFone(c.contato.wa_id);
   const igual = (soltos ?? []).find((s: Qualquer) => !s.contato_id && meu && chaveFone(s.telefone) === meu);

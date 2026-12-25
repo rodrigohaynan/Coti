@@ -270,3 +270,22 @@ Deno.test({ name: "mensagem ao cliente só com ok e dentro das 24 horas; disse q
   igual(textos(), ["Anotado na ficha do Danilo.\n\nMais alguma coisa?"]); // um balão só
   igual(db.linhas("crm_clientes")[0].dados.city, "Dourados");
 } });
+
+Deno.test({ name: "ficha única: vê as conversas dos dois canais e une cadastros só com ok", ...opcoes, fn: async () => {
+  await preparar();
+  db.linhas("contatos").push({ id: "k1", empresa_id: "emp", wa_id: "5567999990000", cliente_id: "cl" }, { id: "k2", empresa_id: "emp", wa_id: "ig:9", cliente_id: "cl" });
+  db.linhas("crm_clientes")[0].contato_id = "k1";
+  db.linhas("crm_clientes").push({ id: "dup", empresa_id: "emp", nome: "Danilo F", telefone: null, etapa: "Novo contato", dados: {}, contato_id: null });
+  db.linhas("conversas").push({ id: "ig", empresa_id: "emp", contato_id: "k2", canal_id: "insta", status: "bot" });
+  db.linhas("mensagens").push({ id: "m-ig", conversa_id: "ig", direcao: "entrada", autor: "contato", texto: "Vi no Instagram", criado_em: new Date().toISOString() });
+  let r: any[] = [];
+  const guarda = (proximo: any) => (c: any) => (r.push(...resultados(c)), proximo);
+  roteiro = [usa(["ver_cliente", { cliente_id: "cl" }], ["unir_clientes", { cliente_id: "cl", duplicado_id: "dup" }]), guarda(texto("Posso unir?"))];
+  await chega("junta os dois Danilos");
+  assert(r[0].ultimas_mensagens[0].includes("Vi no Instagram"));
+  const uniu = () => db.rpcs.filter((x) => x.nome === "crm_unir_clientes");
+  igual(uniu().length, 0);
+  roteiro = [usa(["confirmar", {}]), guarda(texto("Unidos."))];
+  await chega("pode");
+  igual(uniu()[0].args, { p_fica: "cl", p_sai: "dup" });
+} });

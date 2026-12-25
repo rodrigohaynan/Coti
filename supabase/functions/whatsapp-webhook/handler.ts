@@ -21,7 +21,7 @@ import {
 import { detectarCodigoImovel, type Estado, type Fluxo, iniciar, normalizar, responder, type Resultado } from "../_shared/motor.ts";
 import { fluxoPadrao } from "../_shared/fluxos_padrao.ts";
 import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
-import { iaLiberada, iaLigada } from "../_shared/agente.ts";
+import { fichaDoContato, iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
 import { ehChefe } from "../_shared/secretaria.ts";
@@ -190,8 +190,7 @@ export async function atenderConversa(
   const comIA = iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id));
   const avisarCorretor = async (texto: string) => {
     if (empresa?.segmento !== "imobiliario" || ev.formato === "reaction") return;
-    const { data: ficha } = await db.from("crm_clientes")
-      .select("id, nome").eq("empresa_id", canal.empresa_id).eq("contato_id", contato.id).maybeSingle();
+    const { data: ficha } = await fichaDoContato(db, canal.empresa_id, contato.id, "id, nome");
     await avisar(db, canal.empresa_id, {
       titulo: `${instagram ? "📸" : "💬"} ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
       texto,

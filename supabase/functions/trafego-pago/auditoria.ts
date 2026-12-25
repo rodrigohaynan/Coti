@@ -73,7 +73,9 @@ export async function contatosDoAnuncio(db: SupabaseClient, a: Qualquer, codigo:
   if (!conversas.length) return zero;
   const { data: cs } = await db.from("conversas").select("contato_id").in("id", conversas);
   const contatos = [...new Set(((cs ?? []) as Qualquer[]).map((c) => c.contato_id))];
-  const { data: fichas } = await db.from("crm_clientes").select("id, etapa").eq("empresa_id", a.empresa_id).in("contato_id", contatos);
+  const { data: ks } = await db.from("contatos").select("cliente_id").in("id", contatos);
+  const clientes = [...new Set(((ks ?? []) as Qualquer[]).map((k) => k.cliente_id).filter(Boolean))];
+  const { data: fichas } = clientes.length ? await db.from("crm_clientes").select("id, etapa").eq("empresa_id", a.empresa_id).in("id", clientes) : { data: [] };
   const lista = (fichas ?? []) as Qualquer[];
   const { data: vs } = lista.length ? await db.from("crm_visitas").select("cliente_id, status").in("cliente_id", lista.map((f) => f.id)).gt("criado_em", a.criado_em) : { data: [] };
   return {

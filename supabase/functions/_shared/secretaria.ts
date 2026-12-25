@@ -107,6 +107,11 @@ const FERRAMENTAS = [
     input_schema: objeto({ codigo: texto("Código do imóvel"), ...camposImovel, status: texto("Disponibilidade", { enum: STATUS }), usar_fotos: { type: "boolean", description: "true para acrescentar as fotos recebidas" } }, ["codigo"]),
   },
   {
+    name: "unir_clientes",
+    description: "Prepara a união de dois cadastros da mesma pessoa. Conversas, visitas e anotações ficam no primeiro. Só vale com confirmar.",
+    input_schema: objeto({ cliente_id: texto("id do cadastro que fica"), duplicado_id: texto("id do cadastro repetido") }, ["cliente_id", "duplicado_id"]),
+  },
+  {
     name: "criar_lembrete",
     description: "Cria um lembrete para o corretor, que chega no celular dele na hora e vai para o Google Agenda. Se é para ele lembrar um cliente de algo, inclua mensagem_cliente: ele recebe o texto pronto para enviar com um toque.",
     input_schema: objeto({
@@ -141,7 +146,7 @@ function instrucoes(c: Trabalho): string {
 - "Me lembre" é criar_lembrete, e não anotação na ficha.
 
 # Confirmação
-- cadastrar_imovel, alterar_imovel, cancelar_visita e mandar_mensagem só preparam. Mostre o resumo que a ferramenta devolveu, completo, e pergunte se pode. Use confirmar só depois que ele aprovar em uma mensagem nova.
+- cadastrar_imovel, alterar_imovel, cancelar_visita, unir_clientes e mandar_mensagem só preparam. Mostre o resumo que a ferramenta devolveu, completo, e pergunte se pode. Use confirmar só depois que ele aprovar em uma mensagem nova.
 - Se ele aprovar mudando algo, prepare de novo com a mudança e mostre outra vez.
 - O resto (visita, bloqueio de dias, ficha de cliente, lembrete) você faz direto.
 
@@ -229,9 +234,15 @@ const hora = (h: unknown) => {
   return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
 };
 const clientesDe = async (c: Trabalho): Promise<Qualquer[]> => {
-  const { data, error } = await c.db.from("crm_clientes").select("id, nome, telefone, etapa, dados, contato_id").eq("empresa_id", c.empresa.id).limit(2000);
+  const [{ data, error }, { data: ks }] = await Promise.all([
+    c.db.from("crm_clientes").select("id, nome, telefone, etapa, dados, contato_id").eq("empresa_id", c.empresa.id).limit(2000),
+    c.db.from("contatos").select("id, cliente_id").eq("empresa_id", c.empresa.id).limit(2000),
+  ]);
   if (error) throw error;
-  return (data ?? []) as Qualquer[];
+  // A mesma pessoa no WhatsApp e no Instagram: uma ficha, dois contatos
+  return ((data ?? []) as Qualquer[]).map((x) => ({
+    ...x, contatos: [...new Set([x.contato_id, ...((ks ?? []) as Qualquer[]).filter((k) => k.cliente_id === x.id).map((k) => k.id)].filter(Boolean))],
+  }));
 };
 const imoveisDe = async (c: Trabalho): Promise<Qualquer[]> => {
   const { data, error } = await c.db.from("imoveis").select("*").eq("empresa_id", c.empresa.id);
@@ -331,7 +342,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         c.db.from("conversas").select("contato_id, status, ultima_mensagem, ultima_mensagem_em, ultima_entrada_em, fluxo_estado").eq("empresa_id", c.empresa.id)
           .order("ultima_mensagem_em", { ascending: false }).limit(500),
       ]);
-      const dele = (x: Qualquer) => ((conversas.data ?? []) as Qualquer[]).filter((k) => x.contato_id && k.contato_id === x.contato_id);
+      const dele = (x: Qualquer) => ((conversas.data ?? []) as Qualquer[]).filter((k) => x.contatos.includes(k.contato_id));
       const busca = normalizar(String(e.busca ?? "")), digitos = busca.replace(/\D/g, "").slice(-8);
       const achados = clientes.filter((x) => !dele(x).some((k) => k.fluxo_estado?.secretaria)).map((x) => {
         const k = dele(x)[0];
@@ -353,7 +364,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       const x = (await clientesDe(c)).find((y) => y.id === e.cliente_id);
       if (!x) return { erro: "Cliente não encontrado." };
       const d = x.dados ?? {}, m = d.memory ?? {};
-      const { data: ks } = x.contato_id ? await c.db.from("conversas").select("id").eq("contato_id", x.contato_id) : { data: [] };
+      const { data: ks } = x.contatos.length ? await c.db.from("conversas").select("id").in("contato_id", x.contatos) : { data: [] };
       const ids = ((ks ?? []) as Qualquer[]).map((k) => k.id);
       const { data: msgs } = ids.length
         ? await c.db.from("mensagens").select("direcao, autor, texto, criado_em").in("conversa_id", ids).order("criado_em", { ascending: false }).limit(16)
@@ -373,7 +384,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       const fone = String(e.telefone ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
       if (fone && !/^\d{10,11}$/.test(fone)) return { erro: "Telefone incompleto: precisa do DDD." };
       const igual = fone && clientes.find((x) => x.id !== e.cliente_id && chaveFone(x.telefone) === chaveFone(fone));
-      if (igual) return { erro: `Esse telefone já é de ${igual.nome} (cliente_id ${igual.id}).` };
+      if (igual) return { erro: `Esse telefone já é de ${igual.nome} (cliente_id ${igual.id}). Se for a mesma pessoa, use ${e.cliente_id ? "unir_clientes" : "esse cadastro"}.` };
       const antigo = e.cliente_id ? clientes.find((x) => x.id === e.cliente_id) : null;
       if (e.cliente_id && !antigo) return { erro: "Cliente não encontrado." };
       if (!antigo && !e.nome) return { erro: "Falta o nome." };
@@ -466,6 +477,12 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       }
       return await preparar(c, nome, { cliente_id: x.id, texto: msg }, `Enviar para ${x.nome}:\n"${msg}"`);
     }
+    case "unir_clientes": {
+      const lista = await clientesDe(c), a = lista.find((x) => x.id === e.cliente_id), b = lista.find((x) => x.id === e.duplicado_id);
+      if (!a || !b || a === b) return { erro: "Não achei os dois cadastros. Use buscar_clientes." };
+      const nome_ = (x: Qualquer) => `${x.nome}${x.telefone ? `, ${x.telefone}` : ""}`;
+      return await preparar(c, nome, { fica: a.id, sai: b.id }, `Unir "${nome_(b)}" ao cadastro "${nome_(a)}"`);
+    }
     case "descartar":
       await guardar(c, { pendente: null });
       return { ok: true };
@@ -508,8 +525,8 @@ const resumoImovel = (d: Qualquer) =>
 
 /** Conversa do cliente em que a Meta ainda aceita mensagem livre. */
 async function conversaAberta(c: Trabalho, cliente: Qualquer): Promise<Qualquer | null> {
-  if (!cliente?.contato_id) return null;
-  const { data } = await c.db.from("conversas").select("id, canal_id, contato_id, ultima_entrada_em, canais_whatsapp(ativo)").eq("contato_id", cliente.contato_id)
+  if (!cliente?.contatos?.length) return null;
+  const { data } = await c.db.from("conversas").select("id, canal_id, contato_id, ultima_entrada_em, canais_whatsapp(ativo)").in("contato_id", cliente.contatos)
     .gt("ultima_entrada_em", new Date(Date.now() - JANELA).toISOString()).order("ultima_entrada_em", { ascending: false }).limit(5);
   return ((data ?? []) as Qualquer[]).find((k) => k.canais_whatsapp?.ativo) ?? null;
 }
@@ -517,6 +534,10 @@ async function conversaAberta(c: Trabalho, cliente: Qualquer): Promise<Qualquer 
 /** Faz o que ele aprovou. */
 async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
   const d = p.dados;
+  if (p.acao === "unir_clientes") {
+    const { error } = await c.db.rpc("crm_unir_clientes", { p_fica: d.fica, p_sai: d.sai });
+    return error ? { erro: `Não consegui unir: ${error.message}` } : { ok: true, feito: "Cadastros unidos" };
+  }
   if (p.acao === "mandar_mensagem") {
     const x = (await clientesDe(c)).find((y) => y.id === d.cliente_id), k = await conversaAberta(c, x);
     const erro = k ? await mandar(c.db, k, c.empresa.id, d.texto) : "Passou das 24 horas desde a última mensagem do cliente.";
