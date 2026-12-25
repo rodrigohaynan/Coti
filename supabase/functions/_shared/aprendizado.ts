@@ -6,6 +6,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { chamar, ErroIA, iaDisponivel, iaLiberada, iaLigada, instrucoes, LICOES_MAX, MODELO, passouDoLimite, registrarUso } from "./agente.ts";
 import { avisar } from "./avisos.ts";
+import { semCartoes } from "./instagram.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -74,7 +75,7 @@ export async function aprender(db: SupabaseClient, empresa: Qualquer, conversaId
   const { data: msgs, error } = await db.from("mensagens").select("direcao, autor, tipo, texto, status, criado_em")
     .eq("conversa_id", conversaId).order("criado_em", { ascending: false }).limit(80);
   if (error) throw error;
-  const uteis = ((msgs ?? []) as Qualquer[]).filter((m) => m.texto && m.tipo !== "reaction").reverse();
+  const uteis = semCartoes((msgs ?? []) as Qualquer[]).filter((m) => m.texto && m.tipo !== "reaction").reverse();
   if (!uteis.some((m) => m.autor === "bot") || uteis.filter((m) => m.direcao === "entrada").length < 2) return null;
   const conversa = uteis.map((m) => {
     const quem = m.direcao === "entrada" ? "CLIENTE" : m.autor === "bot" ? "ASSISTENTE" : "CORRETOR";

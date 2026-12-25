@@ -207,7 +207,17 @@ Deno.test({ name: "áudio do Direct, que a Meta não entrega: o robô é orienta
   roteiro = [diz("Por aqui não consigo ouvir áudio. Pode escrever?")];
   await ler();
   const aviso = pedidos[0].messages[0].content[0].text;
-  assert(aviso.includes("quase sempre um áudio") && pedidos[0].system[0].text.includes(aviso));
+  assert(aviso.includes("áudio ou publicação") && pedidos[0].system[0].text.includes(aviso));
+  igual(enviados.length, 1);
+} });
+
+Deno.test({ name: "cartão do anúncio junto com o texto: o robô responde ao texto, sem falar em áudio", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "", 6, { is_unsupported: true }), msg(ANA, "Olá! Tenho interesse no imóvel código 115.", 5)];
+  roteiro = [diz("Oi!")];
+  await ler();
+  igual(JSON.stringify(pedidos[0].messages).includes("não libera"), false);
   igual(enviados.length, 1);
 } });
 

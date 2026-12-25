@@ -132,8 +132,19 @@ export async function perfil(igsid: string, token: string): Promise<{ nome: stri
 // ---------------------------------------------------------------------
 // Leitura
 // ---------------------------------------------------------------------
-// A API não entrega áudio gravado no Direct: vem só is_unsupported, sem arquivo
-export const NAO_LIBERADA = "[Mensagem que o Instagram não libera para o CRM, quase sempre um áudio. Abra no Instagram para ver]";
+// Áudio gravado no Direct, anúncio e publicação compartilhada chegam iguais: só is_unsupported, sem dizer o que é
+const INICIO = "[Mensagem que o Instagram não libera para o CRM";
+export const NAO_LIBERADA = `${INICIO}: áudio ou publicação compartilhada. Abra no Instagram para ver]`;
+/**
+ * Quem toca no anúncio manda o cartão dele junto com o texto pronto. Colado a um texto do cliente,
+ * o que não abre é esse cartão, e não um áudio: sai do que a IA lê. O resto fica com o aviso atual.
+ */
+export function semCartoes<T extends { direcao: string; texto?: string | null; criado_em: string }>(msgs: T[]): T[] {
+  const fechada = (m: T) => m.direcao === "entrada" && !!m.texto?.startsWith(INICIO);
+  const textos = msgs.filter((m) => m.direcao === "entrada" && m.texto && !m.texto.startsWith("[")).map((m) => Date.parse(m.criado_em));
+  return msgs.filter((m) => !fechada(m) || !textos.some((t) => Math.abs(t - Date.parse(m.criado_em)) <= 5000))
+    .map((m) => (fechada(m) ? { ...m, texto: NAO_LIBERADA } : m));
+}
 export interface MensagemIG {
   id: string;
   quando: number; // ms

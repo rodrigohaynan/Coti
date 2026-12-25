@@ -15,6 +15,7 @@ import {
   type Turno,
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
+import { semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -157,7 +158,7 @@ async function historico(e: Entrada): Promise<Turno[]> {
   let arquivos = 3; // fotos e PDFs só da última leva do cliente, para não encarecer
   let novas = true;
   const turnos: Turno[] = [];
-  for (const m of (data ?? []) as Qualquer[]) {
+  for (const m of semCartoes((data ?? []) as Qualquer[])) {
     if (m.direcao === "saida") {
       novas = false;
       if (m.status !== "falhou" && m.texto) turnos.push({ role: "assistant", content: [{ type: "text", text: m.texto }] });
