@@ -219,6 +219,11 @@ Deno.test({ name: "cartão do anúncio junto com o texto: o robô responde ao te
   await ler();
   igual(JSON.stringify(pedidos[0].messages).includes("não libera"), false);
   igual(enviados.length, 1);
+  // Telefone digitado: o cartão de contato que vem junto também sai
+  conversas.c1.push(msg(ANA, "+5567999990000", 1), msg(ANA, "", 1));
+  roteiro = [diz("Anotado!")];
+  await ler();
+  igual(JSON.stringify(pedidos.at(-1).messages).includes("enviou um arquivo"), false);
 } });
 
 Deno.test({ name: "chave desligada cala o robô até em conversa dele", ...opcoes, fn: async () => {

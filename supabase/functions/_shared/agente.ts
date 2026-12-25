@@ -554,7 +554,8 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
     ? `- Escreva sem negrito, títulos nem tabelas.
 - Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada.
 - "${NAO_LIBERADA}" é algo que você não consegue abrir: um áudio ou uma publicação compartilhada, como o anúncio de um imóvel. Não afirme qual dos dois é. Diga que não conseguiu abrir por aqui e peça, com gentileza, para ele escrever o que precisa ou, se for um imóvel, o código ou o bairro. Se acontecer de novo, não repita o pedido: ofereça que o ${primeiro} veja e responda pelo WhatsApp, e peça o número.
-- "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é ou qual o código. Se ele já pediu fotos desse outro imóvel, chame o corretor.
+- "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é ou qual o código.
+- Se ele pedir fotos ou informações de imóvel que compartilhou e você não vê, consulte o catálogo e cite em uma frase os outros imóveis disponíveis (tipo, bairro e valor), sem repetir os que já mostrou, para ele dizer qual é. Se não for nenhum deles, chame o corretor: pode já ter sido vendido.
 - Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
     : "- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.";
   return `Você é ${ia.nome || "LIA"}, assistente virtual de ${corretor}, corretor de imóveis. Você atende clientes no ${instagram ? "Direct do Instagram" : "WhatsApp"}.

@@ -134,6 +134,7 @@ export async function perfil(igsid: string, token: string): Promise<{ nome: stri
 // ---------------------------------------------------------------------
 // Áudio gravado no Direct, anúncio e publicação compartilhada chegam iguais: só is_unsupported, sem dizer o que é
 const INICIO = "[Mensagem que o Instagram não libera para o CRM";
+const ARQUIVO = "[enviou um arquivo ou uma publicação]";
 export const NAO_LIBERADA = `${INICIO}: áudio ou publicação compartilhada. Abra no Instagram para ver]`;
 /**
  * Quem toca no anúncio manda o cartão dele junto com o texto pronto. Colado a um texto do cliente,
@@ -141,8 +142,10 @@ export const NAO_LIBERADA = `${INICIO}: áudio ou publicação compartilhada. Ab
  */
 export function semCartoes<T extends { direcao: string; texto?: string | null; criado_em: string }>(msgs: T[]): T[] {
   const fechada = (m: T) => m.direcao === "entrada" && !!m.texto?.startsWith(INICIO);
+  // O número de telefone digitado chega com um cartão de contato ao lado
+  const cartao = (m: T) => fechada(m) || (m.direcao === "entrada" && m.texto === ARQUIVO);
   const textos = msgs.filter((m) => m.direcao === "entrada" && m.texto && !m.texto.startsWith("[")).map((m) => Date.parse(m.criado_em));
-  return msgs.filter((m) => !fechada(m) || !textos.some((t) => Math.abs(t - Date.parse(m.criado_em)) <= 5000))
+  return msgs.filter((m) => !cartao(m) || !textos.some((t) => Math.abs(t - Date.parse(m.criado_em)) <= 5000))
     .map((m) => (fechada(m) ? { ...m, texto: NAO_LIBERADA } : m));
 }
 export interface MensagemIG {
@@ -241,7 +244,7 @@ export async function conversasRecentes(
 }
 
 export function comoRecebida(m: MensagemIG, contaId: string, nome?: string): MensagemRecebida {
-  const texto = m.texto || (m.formato === "arquivo" ? "[enviou um arquivo ou uma publicação]" : undefined);
+  const texto = m.texto || (m.formato === "arquivo" ? ARQUIVO : undefined);
   return {
     tipo: "mensagem",
     phone_number_id: contaId,
