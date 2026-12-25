@@ -72,6 +72,9 @@ export function licaoSegura(t: string): boolean {
 
 /** Analisa uma conversa. Devolve null quando não há o que analisar. */
 export async function aprender(db: SupabaseClient, empresa: Qualquer, conversaId: string): Promise<Analise | null> {
+  // Conversa do corretor com a assistente é trabalho, não atendimento
+  const { data: conversaDe } = await db.from("conversas").select("id, fluxo_estado").eq("id", conversaId).maybeSingle();
+  if ((conversaDe as Qualquer)?.fluxo_estado?.secretaria) return null;
   const { data: msgs, error } = await db.from("mensagens").select("direcao, autor, tipo, texto, status, criado_em")
     .eq("conversa_id", conversaId).order("criado_em", { ascending: false }).limit(80);
   if (error) throw error;

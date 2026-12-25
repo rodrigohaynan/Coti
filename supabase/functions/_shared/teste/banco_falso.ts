@@ -18,6 +18,7 @@ const UNICOS: Record<string, string[][]> = {
   canais_segredos: [["canal_id"]],
   crm_clientes: [["empresa_id", "contato_id"]],
   avisos_aparelhos: [["endpoint"]],
+  crm_config: [["empresa_id"]],
   agenda_google_contas: [["empresa_id"], ["calendario"]],
   agenda_google_eventos: [["visita_id"]],
 };

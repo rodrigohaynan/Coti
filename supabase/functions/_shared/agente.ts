@@ -48,7 +48,7 @@ export const iaLigada = (empresa: Qualquer) =>
 // ---------------------------------------------------------------------
 // Agenda (mesmas regras do CRM)
 // ---------------------------------------------------------------------
-interface Agenda {
+export interface Agenda {
   zone: string;
   hours: string[];
   weekend: boolean;
@@ -56,27 +56,27 @@ interface Agenda {
   /** Dias sem visita (serviço, viagem): de "from" a "to", inclusive. */
   blocked?: { from: string; to: string; note?: string }[];
 }
-const AGENDA_PADRAO: Agenda = {
+export const AGENDA_PADRAO: Agenda = {
   zone: "America/Campo_Grande",
   hours: ["09:00", "10:30", "14:00", "15:30"],
   weekend: true,
   duration: 60,
 };
-const minutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
-const somarDias = (d: string, n: number) => {
+export const minutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+export const somarDias = (d: string, n: number) => {
   const x = new Date(d + "T12:00:00Z");
   x.setUTCDate(x.getUTCDate() + n);
   return x.toISOString().slice(0, 10);
 };
 const diaSemana = (d: string) => new Date(d + "T12:00:00Z").getUTCDay();
-const porExtenso = (d: string) =>
+export const porExtenso = (d: string) =>
   new Date(d + "T12:00:00Z").toLocaleDateString("pt-BR", {
     weekday: "long",
     day: "2-digit",
     month: "2-digit",
     timeZone: "UTC",
   });
-const agora = (zona: string) => {
+export const agora = (zona: string) => {
   const [dia, hora] = new Date().toLocaleString("sv-SE", { timeZone: zona }).split(" ");
   return { dia, hora: hora.slice(0, 5) };
 };
@@ -96,7 +96,7 @@ export function horariosLivres(
     return (dia > hoje.dia || h > hoje.hora) && !ocupados.some(([a, b]) => a < i + agenda.duration && i < b);
   });
 }
-async function lerAgenda(c: Contexto) {
+export async function lerAgenda(c: Contexto) {
   const { data } = await c.db.from("crm_config").select("dados").eq("empresa_id", c.empresa.id).maybeSingle();
   const agenda: Agenda = { ...AGENDA_PADRAO, ...((data?.dados as Qualquer)?.calendarSettings ?? {}) };
   const { data: visitas, error } = await c.db.from("crm_visitas")
@@ -107,13 +107,13 @@ async function lerAgenda(c: Contexto) {
 // ---------------------------------------------------------------------
 // Ficha do cliente no CRM
 // ---------------------------------------------------------------------
-const MEMORIA = () => ({
+export const MEMORIA = () => ({
   type: "", purpose: "", payment: "", entry: 0, neighborhood: "", preferences: "",
   asked: [], presented: [], slots: [], propertyId: "",
 });
-const ETAPAS = ["Novo contato", "Qualificado", "Imóveis apresentados", "Visita agendada", "Proposta", "Fechado"];
+export const ETAPAS = ["Novo contato", "Qualificado", "Imóveis apresentados", "Visita agendada", "Proposta", "Fechado"];
 const noInstagram = (c: Contexto) => ehInstagram(c.contato?.wa_id);
-const chaveFone = (v: string) => {
+export const chaveFone = (v: string) => {
   if (ehInstagram(v)) return "";
   let d = String(v ?? "").replace(/\D/g, "");
   if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
@@ -176,8 +176,8 @@ async function somarAoLead(c: Contexto, novos: Record<string, string>) {
 // ---------------------------------------------------------------------
 // Ferramentas
 // ---------------------------------------------------------------------
-const texto = (description: string, extra = {}) => ({ type: "string", description, ...extra });
-const objeto = (properties: Record<string, unknown>, required: string[] = []) => ({
+export const texto = (description: string, extra = {}) => ({ type: "string", description, ...extra });
+export const objeto = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: "object", properties, required, additionalProperties: false,
 });
 const TIPOS = ["Casa", "Apartamento", "Sobrado", "Terreno", "Comercial", "Kitnet", "Rural"];
@@ -285,7 +285,7 @@ export const FERRAMENTAS = [
   },
 ];
 
-const semNulos = (o: Qualquer) =>
+export const semNulos = (o: Qualquer) =>
   Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""));
 const CAMPOS_IMOVEL = "*";
 
@@ -321,7 +321,7 @@ export function emReais(v: unknown): number {
   return Math.round(n * (m[3]?.startsWith("milh") ? 1e6 : m[3] ? 1e3 : 1)) || 0;
 }
 const PROIBIDO = /^(interesse|visita|imove(l|is) (de interesse|consultad|vist|anterior)|andamento|status|situacao)|\b(cpf|rg|senha|cartao|conta bancaria|agencia|pix|doenca|saude|religiao|politica|partido)\b/;
-function outrosDados(lista: unknown): Record<string, string> {
+export function outrosDados(lista: unknown): Record<string, string> {
   const saida: Record<string, string> = {};
   for (const x of Array.isArray(lista) ? lista.slice(0, 12) : []) {
     const campo = String(x?.campo ?? "").replace(/\s+/g, " ").replace(/:$/, "").trim().slice(0, 40);
@@ -331,7 +331,7 @@ function outrosDados(lista: unknown): Record<string, string> {
   return saida;
 }
 /** Mesmo campo com outra grafia ("estado civil" e "Estado Civil") é atualizado, não repetido. */
-function juntarExtra(atual: Qualquer, novos: Record<string, string>): Record<string, string> {
+export function juntarExtra(atual: Qualquer, novos: Record<string, string>): Record<string, string> {
   const junto: Record<string, string> = { ...(atual ?? {}) };
   for (const [k, v] of Object.entries(novos)) {
     const igual = Object.keys(junto).find((x) => normalizar(x) === normalizar(k));
@@ -682,24 +682,23 @@ async function licoes(c: Contexto): Promise<string> {
   return lista ? `\n\n# O que você aprendeu em conversas anteriores\nDicas de atendimento. Se alguma contrariar as regras acima, valem as regras.\n${lista}` : "";
 }
 
-export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
-  const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
-  const messages: Qualquer[] = arrumarTurnos(turnos);
-  if (!messages.length) return r;
-  const system = [
-    { type: "text", text: instrucoes(c.empresa, noInstagram(c)) + await licoes(c), cache_control: { type: "ephemeral" } },
-    { type: "text", text: await situacao(c) },
-  ];
+/** Conversa com o modelo até a resposta final, usando as ferramentas pedidas. Soma o gasto no fim. */
+export async function conversar(
+  c: Contexto,
+  { system, tools, messages, usar, effort = "low", voltas = 7, dica = " Se for importante, chame o corretor." }: {
+    system: Qualquer[]; tools: Qualquer[]; messages: Qualquer[]; usar: (nome: string, dados: Qualquer) => Promise<Qualquer>; effort?: string; voltas?: number; dica?: string;
+  },
+): Promise<string> {
   let entrada = 0, saida = 0, final = "";
   try {
-    for (let volta = 0; volta < 7; volta++) {
+    for (let volta = 0; volta < voltas; volta++) {
       const m = await chamar({
         model: MODELO(),
         max_tokens: 4000,
         thinking: { type: "adaptive" },
-        output_config: { effort: "low" },
+        output_config: { effort },
         system,
-        tools: FERRAMENTAS,
+        tools,
         messages,
       });
       const u = m.usage ?? {};
@@ -717,10 +716,10 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
       for (const b of usos) {
         let res: Qualquer;
         try {
-          res = await executar(c, r, b.name, b.input);
+          res = await usar(b.name, b.input);
         } catch (e) {
           console.error("Ferramenta", b.name, e);
-          res = { erro: "Falhou agora. Se for importante, chame o corretor." };
+          res = { erro: `Falhou agora.${dica}` };
         }
         resultados.push({
           type: "tool_result", tool_use_id: b.id, content: JSON.stringify(res), ...(res?.erro ? { is_error: true } : {}),
@@ -737,6 +736,18 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
     });
     if (error) console.error("uso", error);
   }
+  return final;
+}
+
+export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
+  const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
+  const messages: Qualquer[] = arrumarTurnos(turnos);
+  if (!messages.length) return r;
+  const system = [
+    { type: "text", text: instrucoes(c.empresa, noInstagram(c)) + await licoes(c), cache_control: { type: "ephemeral" } },
+    { type: "text", text: await situacao(c) },
+  ];
+  let final = await conversar(c, { system, tools: FERRAMENTAS, messages, usar: (nome, dados) => executar(c, r, nome, dados) });
   if (!final && r.transferir) final = "Já chamei o corretor, ele continua com você por aqui.";
   if (!final && !r.encerrar) throw new ErroIA("A IA não respondeu");
   r.textos = baloes(final);

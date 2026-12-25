@@ -15,6 +15,7 @@ import {
   type Turno,
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
+import { obedecer } from "./secretaria.ts";
 import { semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
 
@@ -30,6 +31,8 @@ interface Entrada {
   ev: MensagemRecebida;
   token: string;
   enviarSaida: Enviar;
+  /** Quem escreve é o próprio corretor: a assistente trabalha para ele em vez de atender */
+  secretaria?: boolean;
 }
 
 const FOTOS = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -85,10 +88,17 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     let r: Resposta;
     try {
       if (await passouDoLimite(ctx)) throw new ErroIA("Limite diário de respostas da IA atingido");
-      r = await atender(ctx, await historico(e));
+      r = e.secretaria
+        ? await obedecer({ ...ctx, conversa, mensagemId: e.mensagemId, token: e.token }, await historico(e, conversa.fluxo_estado?.secretaria?.desde))
+        : await atender(ctx, await historico(e));
     } catch (erro) {
       console.error("IA", erro);
       await db.from("webhook_eventos").insert({ corpo: { origem: "ia", conversa: conversa.id }, erro: String(erro) });
+      if (e.secretaria) {
+        const t = /Limite diário/.test(String(erro)) ? "Cheguei ao limite de respostas de hoje. Amanhã volto, ou aumente o limite no CRM." : "Não consegui fazer isso agora. Pode repetir daqui a pouco?";
+        await e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: t }), t, "texto");
+        return true;
+      }
       if (!conversa.fluxo_estado?.ia) return false; // começo de conversa: o roteiro fixo dá conta
       await passarAoCorretor(ctx, "A assistente não conseguiu responder à última mensagem. Continue o atendimento.", "Falha na IA");
       const aviso = "Recebi sua mensagem! Vou pedir para o corretor continuar com você por aqui.";
@@ -150,9 +160,9 @@ const SEM_LEITURA: Record<string, string> = {
   contacts: "[o cliente mandou um contato]",
 };
 
-async function historico(e: Entrada): Promise<Turno[]> {
+async function historico(e: Entrada, desde = "2000-01-01"): Promise<Turno[]> {
   const { data, error } = await e.db.from("mensagens").select("id, direcao, tipo, texto, conteudo, status, criado_em")
-    .eq("conversa_id", e.conversa.id).order("criado_em", { ascending: false }).order("id", { ascending: false })
+    .eq("conversa_id", e.conversa.id).gt("criado_em", desde).order("criado_em", { ascending: false }).order("id", { ascending: false })
     .limit(HISTORICO);
   if (error) throw error;
   let arquivos = 3; // fotos e PDFs só da última leva do cliente, para não encarecer

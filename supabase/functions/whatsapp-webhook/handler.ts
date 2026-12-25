@@ -24,6 +24,7 @@ import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
 import { iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
+import { ehChefe } from "../_shared/secretaria.ts";
 import { ehInstagram } from "../_shared/instagram.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -202,6 +203,18 @@ export async function atenderConversa(
     await avisarCorretor(texto);
   };
 
+  // O próprio corretor escrevendo: a assistente vira secretária dele, sem aviso nem roteiro de cliente
+  const secretaria = !instagram && comIA && (await ehChefe(db, canal.empresa_id, ev.wa_id));
+  if (secretaria) {
+    const estado = conversa.fluxo_estado ?? {};
+    if (conversa.status !== "bot" || !estado.secretaria) {
+      conversa.status = "bot";
+      // O que ele escreveu antes, testando como cliente, não entra na conversa de trabalho
+      conversa.fluxo_estado = { ...estado, secretaria: estado.secretaria ?? { desde: new Date(ev.timestamp * 1000 - 1000).toISOString() } };
+      await db.from("conversas").update({ status: "bot", fluxo_estado: conversa.fluxo_estado }).eq("id", conversa.id);
+    }
+  }
+
   // Corretor atendendo: só avisa o celular
   if (conversa.status !== "bot") return await avisarCorretor(resumoMensagem(ev));
   // No Direct o robô só fala com a chave do cartão ligada, mesmo em conversa que já era dele
@@ -262,7 +275,9 @@ export async function atenderConversa(
       ev,
       token,
       enviarSaida,
+      secretaria,
     });
+    if (secretaria) return;
     if (recusada && !enviadas) return await passarParaCorretor(`Ficou sem resposta: ${resumoMensagem(ev)}`);
     if (atendeu) {
       if (enviadas) {
