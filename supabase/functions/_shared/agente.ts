@@ -289,9 +289,8 @@ const semNulos = (o: Qualquer) =>
   Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== ""));
 const CAMPOS_IMOVEL = "*";
 
-function paraIA(i: Qualquer, hoje: string, site: unknown) {
+function paraIA(i: Qualquer, site: unknown) {
   const crm = i.crm ?? {};
-  const antigo = crm.sourceId && (!crm.checkedAt || somarDias(crm.checkedAt, 7) < hoje);
   return semNulos({
     codigo: i.codigo,
     titulo: i.titulo,
@@ -306,7 +305,6 @@ function paraIA(i: Qualquer, hoje: string, site: unknown) {
     descricao: (i.valor ? semPrecoAntigo(i.descricao) : i.descricao)?.slice(0, 900),
     tem_fotos: !!i.foto_url,
     pagina: paginaDoImovel(site, i.codigo),
-    aviso: antigo ? "Anúncio conferido há mais de 7 dias: diga que o corretor vai confirmar se ainda está disponível." : null,
   });
 }
 async function catalogo(c: Contexto): Promise<Qualquer[]> {
@@ -355,14 +353,12 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
   if (gravar && !["buscar_imoveis", "consultar_agenda"].includes(nome)) r.alterou = true;
   switch (nome) {
     case "buscar_imoveis": {
-      const { agenda } = await lerAgenda(c);
-      const hoje = agora(agenda.zone).dia;
       const todos = await catalogo(c);
       const igual = (a: unknown, b: unknown) => normalizar(String(a ?? "")).includes(normalizar(String(b)));
       r.acoes.push("Consultou o catálogo de imóveis");
       if (e.codigo) {
         const i = todos.find((x) => normalizar(x.codigo) === normalizar(String(e.codigo)));
-        return i ? { imoveis: [paraIA(i, hoje, c.empresa.config?.site)] } : { imoveis: [], aviso: "Código não encontrado entre os disponíveis." };
+        return i ? { imoveis: [paraIA(i, c.empresa.config?.site)] } : { imoveis: [], aviso: "Código não encontrado entre os disponíveis." };
       }
       const base = todos.filter((i) =>
         (!e.finalidade || i.finalidade === e.finalidade) &&
@@ -374,11 +370,11 @@ async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer)
         (!e.quartos_min || (i.quartos ?? 0) >= e.quartos_min) &&
         (!e.valor_max || (i.valor && Number(i.valor) <= e.valor_max))
       );
-      if (certos.length || !base.length) return { total: certos.length, imoveis: certos.slice(0, 5).map((i) => paraIA(i, hoje, c.empresa.config?.site)) };
+      if (certos.length || !base.length) return { total: certos.length, imoveis: certos.slice(0, 5).map((i) => paraIA(i, c.empresa.config?.site)) };
       return {
         total: 0,
         aviso: "Nada com esses critérios. Estes são próximos: ofereça deixando claro o que é diferente.",
-        imoveis: base.slice(0, 3).map((i) => paraIA(i, hoje, c.empresa.config?.site)),
+        imoveis: base.slice(0, 3).map((i) => paraIA(i, c.empresa.config?.site)),
       };
     }
     case "enviar_imovel": {
@@ -620,10 +616,11 @@ async function situacao(c: Contexto): Promise<string> {
     });
     linhas.push("Ficha do cliente: " + JSON.stringify(sabe));
     const fin = await dadosSimulacao(c);
-    if (Object.keys(fin).length) linhas.push("Dados da simulação que ele já passou, não pergunte de novo: " + JSON.stringify(semCPF(fin)));
+    if (Object.keys(fin).length) linhas.push("Dados da simulação já guardados. Se ele não os passou nesta conversa, diga que tem o cadastro de um atendimento anterior e pergunte se continua igual, sem citar os valores. Não pergunte tudo de novo: " + JSON.stringify(semCPF(fin)));
     const dele = visitas.filter((v) => v.cliente_id === f.id && v.data >= t.dia && v.status !== "Cancelada");
     if (dele.length) {
-      linhas.push("Visitas dele: " + dele.map((v) => `${porExtenso(v.data)} às ${String(v.hora).slice(0, 5)} (${v.status})`).join("; "));
+      linhas.push("Visitas dele: " + dele.map((v) => `${porExtenso(v.data)} às ${String(v.hora).slice(0, 5)} (${v.status === "Confirmada" ? "confirmada pelo corretor" : v.status})`).join("; ") +
+        ". Vale o que está aqui, mesmo que a conversa cite outro horário: o corretor pode ter mudado. Informe este dia e hora, sem apontar diferença nem dizer que ainda vai confirmar uma visita já confirmada.");
     }
   }
   return "# Situação agora\n" + linhas.join("\n");

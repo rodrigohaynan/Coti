@@ -103,3 +103,15 @@ Deno.test({ name: "pedir fotos de novo manda as próximas; quando acabam, avisa"
   igual(levas[1], ["Mais fotos", fotos[5], fotos[6]]);
   assert(resultados[2].enviado.startsWith("nada"));
 } });
+
+Deno.test({ name: "visita mudada pelo corretor: vale o horário da agenda, sem apontar diferença", ...opcoes, fn: async () => {
+  const { db, empresa } = banco();
+  db.linhas("contatos").push({ id: "k", empresa_id: "emp", nome: "Ana" });
+  db.linhas("crm_clientes").push({ id: "f", empresa_id: "emp", contato_id: "k", nome: "Ana", dados: {} });
+  db.linhas("crm_visitas").push({ id: "v", empresa_id: "emp", cliente_id: "f", data: "2999-01-01", hora: "14:00:00", duracao: 60, status: "Confirmada" });
+  await comIA("Às 14h", async (p) => {
+    await atender({ db: db as any, empresa, contato: { id: "k", nome: "Ana", wa_id: "1" } as any, conversaId: "c1" }, [{ role: "user", content: [{ type: "text", text: "que horas?" }] }]);
+    const tudo = JSON.stringify(p[0]);
+    assert(tudo.includes("às 14:00 (confirmada pelo corretor)") && tudo.includes("Vale o que está aqui"));
+  });
+} });
