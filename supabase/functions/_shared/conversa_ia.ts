@@ -16,7 +16,7 @@ import {
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
 import { obedecer } from "./secretaria.ts";
-import { semCartoes } from "./instagram.ts";
+import { conversasRecentes, ehInstagram, semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -107,7 +107,7 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
       return true;
     }
     // Chegou mais coisa enquanto pensava: quem responde é a mensagem nova, com tudo junto
-    if (!r.alterou && !(await souAUltima(e))) return true;
+    if (!r.alterou && (!(await souAUltima(e)) || (await chegouMaisNoDirect(e)))) return true;
     if (!(await roboAtivo(e))) return true; // o corretor assumiu no meio
     for (const t of r.textos) await e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: t }), t, "texto");
     if (r.transferir || r.encerrar) await mudarStatus(e, r.transferir ? "aguardando" : "encerrada");
@@ -138,6 +138,26 @@ async function souAUltima(e: Entrada): Promise<boolean> {
     .eq("conversa_id", e.conversa.id).eq("direcao", "entrada").neq("tipo", "reaction")
     .order("criado_em", { ascending: false }).order("id", { ascending: false }).limit(1);
   return !data?.length || data[0].id === e.mensagemId;
+}
+
+/** O Direct é lido de tempos em tempos: confere na Meta se o cliente escreveu algo que ainda não chegou aqui. */
+async function chegouMaisNoDirect(e: Entrada): Promise<boolean> {
+  if (!ehInstagram(e.ev.wa_id)) return false;
+  try {
+    const { data: canal } = await e.db.from("canais_whatsapp").select("phone_number_id, waba_id, numero_exibicao").eq("phone_number_id", e.ev.phone_number_id).maybeSingle();
+    if (!canal) return false;
+    const desde = Math.floor(e.ev.timestamp * 1000);
+    const conta = { id: canal.phone_number_id, idApp: canal.waba_id, usuario: (canal.numero_exibicao ?? "").replace(/^@/, ""), nome: "" };
+    const lida = await Promise.race([conversasRecentes(e.token, desde, conta), dormir(8000).then(() => null)]);
+    const novas = (lida?.conversas ?? []).flat().filter((m) => !m.minha && m.outro.id === e.ev.wa_id && m.quando >= desde && m.id !== e.ev.wa_message_id);
+    if (!novas.length) return false;
+    const { data } = await e.db.from("mensagens").select("wa_message_id").in("wa_message_id", novas.map((m) => m.id));
+    const aqui = new Set(((data ?? []) as Qualquer[]).map((m) => m.wa_message_id));
+    return novas.some((m) => !aqui.has(m.id)); // a próxima leitura traz a mensagem e responde tudo junto
+  } catch (erro) {
+    console.error("Direct", erro);
+    return false;
+  }
 }
 
 async function ouvir(e: Entrada) {

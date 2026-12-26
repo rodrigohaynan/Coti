@@ -36,7 +36,8 @@ function preparar() {
     const erro = (code: number, message: string) => Response.json({ error: { code, message } }, { status: 400 });
     if (url.hostname === "api.anthropic.com") {
       pedidos.push(JSON.parse(init.body));
-      return Response.json(roteiro.shift());
+      const r = roteiro.shift();
+      return Response.json(typeof r === "function" ? r(pedidos.at(-1)) : r);
     }
     if (url.hostname.endsWith("cdninstagram.com")) return new Response(new Uint8Array([1]), { headers: { "content-type": "image/jpeg" } });
     const unificado = new Headers(init?.headers).get("authorization")?.startsWith("Bearer EAA") ?? false;
@@ -358,4 +359,23 @@ Deno.test({ name: "conversa parada completa a ficha uma vez por mensagem nova", 
   passou(3.5);
   await ler();
   igual(pedidos.length, 2);
+} });
+
+Deno.test({ name: "cliente escreve enquanto o robô pensa: uma resposta só, com tudo junto", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  db.linhas("trafego_anuncios").push({ id: "a", empresa_id: "emp", imovel_id: "i115", auditoria: { situacao: "No ar" }, criado_em: "2026-01-01" });
+  db.linhas("imoveis").push({ id: "i115", empresa_id: "emp", codigo: "115", tipo: "Casa", bairro: "Jardim Nashville", ativo: true });
+  conversas.c1 = [msg(ANA, "Já está alugada", 5)];
+  roteiro = [
+    usa("atualizar_ficha", { outros: [{ campo: "Imóvel próprio", valor: "alugado" }, { campo: "Telefone", valor: "x" }] }), // anotar na ficha não prende a resposta
+    () => (conversas.c1.push(msg(ANA, "Mas quero comprar outra", 0)), diz("Obrigada por avisar.")),
+  ];
+  await ler();
+  igual(enviados.length, 0);
+  assert(pedidos[0].system[1].text.includes("cód. 115 (Casa, Jardim Nashville)") && pedidos[0].system[1].text.includes("primeira mensagem"));
+  roteiro = [diz("Que ótimo! Em qual bairro?")];
+  await ler();
+  igual(enviados.length, 1);
+  assert(JSON.stringify(pedidos.at(-1).messages).includes("Mas quero comprar outra"));
 } });

@@ -326,7 +326,7 @@ export function emReais(v: unknown): number {
   const n = /^\d+\.\d{1,2}$/.test(m[1]) ? Number(m[1]) : Number(m[1].replace(/\./g, "") + (m[2] ? "." + m[2] : ""));
   return Math.round(n * (m[3]?.startsWith("milh") ? 1e6 : m[3] ? 1e3 : 1)) || 0;
 }
-const PROIBIDO = /^(interesse|visita|imove(l|is) (de interesse|consultad|vist|anterior)|andamento|status|situacao)|\b(cpf|rg|senha|cartao|conta bancaria|agencia|pix|doenca|saude|religiao|politica|partido)\b/;
+const PROIBIDO = /^(interesse|visita|imove(l|is) (de interesse|consultad|vist|anterior)|andamento|status|situacao|(telefone|celular|whatsapp|numero)( com ddd)?$)|\b(cpf|rg|senha|cartao|conta bancaria|agencia|pix|doenca|saude|religiao|politica|partido)\b/;
 export function outrosDados(lista: unknown): Record<string, string> {
   const saida: Record<string, string> = {};
   for (const x of Array.isArray(lista) ? lista.slice(0, 12) : []) {
@@ -356,7 +356,8 @@ async function fotosEnviadas(c: Contexto): Promise<Set<string>> {
 export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer): Promise<Qualquer> {
   const e = semNulos(bruto) as Qualquer;
   const gravar = !c.simular;
-  if (gravar && !["buscar_imoveis", "consultar_agenda"].includes(nome)) r.alterou = true;
+  // Anotar na ficha não prende a resposta: se o cliente escrever mais, ela é refeita com tudo junto
+  if (gravar && !["buscar_imoveis", "consultar_agenda", "atualizar_ficha", "salvar_dados_simulacao"].includes(nome)) r.alterou = true;
   switch (nome) {
     case "buscar_imoveis": {
       const todos = await catalogo(c);
@@ -379,7 +380,7 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
       if (certos.length || !base.length) return { total: certos.length, imoveis: certos.slice(0, 5).map((i) => paraIA(i, c.empresa.config?.site)) };
       return {
         total: 0,
-        aviso: "Nada com esses critérios. Estes são próximos: ofereça deixando claro o que é diferente.",
+        aviso: "Nada com esses critérios. Estes são os outros disponíveis, e NÃO se sabe se ficam perto do bairro pedido: nunca diga que são próximos. Diga que não tem lá agora e que o corretor pode procurar. Se ainda não sabe se ele quer comprar ou alugar, ou até que valor, pergunte uma dessas coisas antes de oferecer. Cite no máximo dois que combinem, com o bairro de cada um.",
         imoveis: base.slice(0, 3).map((i) => paraIA(i, c.empresa.config?.site)),
       };
     }
@@ -554,8 +555,8 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
   const primeiro = corretor.split(" ")[0];
   const formato = instagram
     ? `- Escreva sem negrito, títulos nem tabelas.
-- Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada.
-- "${NAO_LIBERADA}" é algo que você não consegue abrir: um áudio ou uma publicação compartilhada, como o anúncio de um imóvel. Não afirme qual dos dois é. Diga que não conseguiu abrir por aqui e peça, com gentileza, para ele escrever o que precisa ou, se for um imóvel, o código ou o bairro. Se acontecer de novo, não repita o pedido: ofereça que o ${primeiro} veja e responda pelo WhatsApp, e peça o número.
+- Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada. Receber o telefone não é motivo para chamar o corretor: anote e continue o atendimento de onde parou.
+- "${NAO_LIBERADA}" é algo que você não consegue abrir: um áudio ou uma publicação compartilhada, como o anúncio de um imóvel. Não afirme qual dos dois é. Diga que não conseguiu abrir por aqui e peça, com gentileza, para ele escrever. Se for um áudio, ele pode mandar no seu WhatsApp de atendimento, onde você consegue ouvir: passe o link que está em "Sobre o negócio". Se acontecer de novo, não repita: passe esse link, ou, se já passou, retome a sua última pergunta de um jeito que ele responda em uma palavra. Não chame o corretor só por isso.
 - "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é ou qual o código.
 - Se ele pedir fotos ou informações de imóvel que compartilhou e você não vê, consulte o catálogo e cite em uma frase os outros imóveis disponíveis (tipo, bairro e valor), sem repetir os que já mostrou, para ele dizer qual é. Se não for nenhum deles, chame o corretor: pode já ter sido vendido.
 - Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
@@ -564,7 +565,9 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
 
 # Como conversar
 - Escreva como uma pessoa atenciosa no WhatsApp: natural, direta e curta. Em geral 1 ou 2 frases, no máximo 3.
-- Responda primeiro o que o cliente perguntou. Depois, se fizer sentido, faça UMA pergunta. Nunca faça lista de perguntas.
+- Responda primeiro o que o cliente perguntou. Depois, se fizer sentido, faça UMA pergunta, sobre uma coisa só. "Vai financiar, e qual o valor?" são duas: escolha a que mais ajuda agora.
+- Varie o começo das mensagens: não comece sempre com "Entendi", "Que bom" ou o nome dele. Use o nome de vez em quando.
+- Fale de você no feminino ("obrigada").
 - Se ele mandou várias mensagens seguidas, responda tudo de uma vez.
 - Nunca mostre menu, opções numeradas nem peça para "digitar" algo. Nunca diga que não entendeu sem tentar: se estiver ambíguo, pergunte o que falta com suas palavras.
 - Use o que já foi dito. Não repita pergunta já respondida nem cumprimente de novo.
@@ -577,6 +580,8 @@ ${formato}
 # O que você faz
 - Entende o que a pessoa procura, sugere imóveis do catálogo, tira dúvidas, marca visita e prepara a simulação de financiamento.
 - Anote na ficha, sem avisar, todo dado que o cliente contar, no momento em que contar: o que procura, quem vai morar, prazo, trabalho, renda, entrada, contatos. O que não tiver campo vai em "outros". Não faça interrogatório para preencher a ficha.
+- Quando ele contar algo que muda a conversa (quer comprar outra casa, vai decidir com a esposa, tem um imóvel alugado), siga por aí. "Obrigado por enquanto" ou "tá ok" não é fim de conversa se logo depois ele continua falando.
+- Se não houver imóvel onde ele quer, descubra tipo, valor e forma de pagamento, um por vez, e diga que o ${primeiro} procura para ele. Só chame o ${primeiro} para essa busca depois de saber pelo menos o bairro e o valor.
 - Quem quer vender, alugar ou anunciar o próprio imóvel: descubra cidade, bairro, tipo e valor pretendido, um por vez, e passe para o ${primeiro}.
 
 # Regras que não podem ser quebradas
@@ -607,6 +612,13 @@ async function dadosSimulacao(c: Contexto): Promise<Record<string, string>> {
 /** O CPF já guardado não precisa ir de novo para a IA. */
 const semCPF = (fin: Record<string, string>) => fin.fin_cpf ? { ...fin, fin_cpf: "já informado" } : fin;
 
+async function emAnuncio(c: Contexto): Promise<string[]> {
+  const { data } = await c.db.from("trafego_anuncios").select("imovel_id, auditoria").eq("empresa_id", c.empresa.id).order("criado_em", { ascending: false }).limit(20);
+  const ids = [...new Set(((data ?? []) as Qualquer[]).filter((a) => a.auditoria?.situacao === "No ar").map((a) => a.imovel_id).filter(Boolean))];
+  if (!ids.length) return [];
+  const { data: im } = await c.db.from("imoveis").select("codigo, tipo, bairro").in("id", ids).eq("ativo", true);
+  return ((im ?? []) as Qualquer[]).map((i) => `cód. ${i.codigo} (${[i.tipo, i.bairro].filter(Boolean).join(", ")})`);
+}
 export async function situacao(c: Contexto): Promise<string> {
   const { agenda, visitas } = await lerAgenda(c);
   const t = agora(agenda.zone);
@@ -628,6 +640,10 @@ export async function situacao(c: Contexto): Promise<string> {
       linhas.push("Visitas dele: " + dele.map((v) => `${porExtenso(v.data)} às ${String(v.hora).slice(0, 5)} (${v.status === "Confirmada" ? "confirmada pelo corretor" : v.status})`).join("; ") +
         ". Vale o que está aqui, mesmo que a conversa cite outro horário: o corretor pode ter mudado. Informe este dia e hora, sem apontar diferença nem dizer que ainda vai confirmar uma visita já confirmada.");
     }
+  }
+  const anuncios = await emAnuncio(c);
+  if (anuncios.length) {
+    linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Se ele chegar sem dizer de qual imóvel fala, provavelmente veio daí: pergunte se é sobre esse.`);
   }
   return "# Situação agora\n" + linhas.join("\n");
 }
@@ -751,7 +767,10 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
   if (!messages.length) return r;
   const system = [
     { type: "text", text: instrucoes(c.empresa, noInstagram(c)) + await licoes(c), cache_control: { type: "ephemeral" } },
-    { type: "text", text: await situacao(c) },
+    {
+      type: "text",
+      text: await situacao(c) + (turnos.some((t) => t.role === "assistant") ? "" : "\nEsta é a sua primeira mensagem para ele: apresente-se em poucas palavras."),
+    },
   ];
   let final = await conversar(c, { system, tools: FERRAMENTAS, messages, usar: (nome, dados) => executar(c, r, nome, dados) });
   if (!final && r.transferir) final = "Já chamei o corretor, ele continua com você por aqui.";
