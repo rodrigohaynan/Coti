@@ -302,3 +302,70 @@ Deno.test({ name: "reação do cliente fica no histórico, sem virar última men
   igual([enviados.length, avisos.length], [0, 0]);
   igual(db.linhas("mensagens").at(-1)!.conteudo.reaction.emoji, "❤️");
 } });
+
+Deno.test("retomada: hora certa, sempre de dia e antes de fechar as 24 horas", async () => {
+  const { horaDeRetomar } = await import("../_shared/retomada.ts");
+  const h = (e: string) => {
+    const r = horaDeRetomar(new Date(e + "-04:00").toISOString(), "America/Cuiaba");
+    return r && new Date(r).toLocaleString("sv-SE", { timeZone: "America/Cuiaba" }).slice(5, 16);
+  };
+  igual(h("2026-12-25T16:15:00"), "12-26 14:45");
+  igual(h("2026-12-25T22:30:00"), "12-26 19:30"); // fecharia tarde da noite
+  igual(h("2026-12-26T06:33:00"), "12-26 19:30"); // fecharia de madrugada
+  igual(h("2026-12-26T09:10:00"), "12-27 08:00");
+  igual(h("2026-12-26T08:20:00"), "12-26 19:30");
+});
+
+Deno.test({ name: "retomada: escreve uma vez por silêncio e respeita quem não deve receber", ...opcoes, fn: async () => {
+  const { retomarTudo } = await import("../_shared/retomada.ts");
+  await preparar();
+  db.linhas("contatos").push({ id: "k", empresa_id: "emp", wa_id: "5567999990000", nome: "Danilo", cliente_id: "cl" });
+  const cl = db.linhas("crm_clientes")[0];
+  cl.contato_id = "k";
+  const agora = Date.parse(instante(dia(0), "14:00", "America/Campo_Grande"));
+  const ha = (horas: number) => new Date(agora - horas * 3600e3).toISOString();
+  const k: any = { id: "cc", empresa_id: "emp", contato_id: "k", canal_id: "canal", status: "bot", fluxo_estado: { ia: true }, ultima_entrada_em: ha(23), ultima_mensagem_em: ha(22.9), empresas: db.linhas("empresas")[0] };
+  db.linhas("conversas").push(k);
+  db.linhas("mensagens").push({ id: "a", conversa_id: "cc", direcao: "entrada", autor: "contato", tipo: "text", texto: "Gostei da casa 12", criado_em: ha(23) });
+  const rodar = () => retomarTudo(db as any, agora);
+  const nada = async (o: any, campo: string, valor: any) => {
+    const antes = o[campo];
+    o[campo] = valor;
+    await rodar();
+    igual([campo, enviados.length, pedidos.length], [campo, 0, 0]);
+    o[campo] = antes;
+  };
+  await nada(k, "status", "humano");
+  await nada(k, "ultima_entrada_em", ha(10)); // ainda não é hora
+  await nada(k, "ultima_entrada_em", ha(24)); // já fechou
+  await nada(cl, "dados", { consent: "Não deseja" });
+  await nada(cl, "etapa", "Fechado");
+  await nada(db.linhas("empresas")[0], "config", { ia: { retomar: false } });
+  await nada(db.linhas("contatos")[0], "wa_id", "556793131112"); // o próprio corretor
+  db.linhas("crm_visitas").push({ id: "v", empresa_id: "emp", cliente_id: "cl", data: dia(2), hora: "10:00", duracao: 60, status: "Confirmada" });
+  await rodar();
+  igual(pedidos.length, 0);
+  db.linhas("crm_visitas").length = 0;
+
+  roteiro = [usa(["buscar_imoveis", { codigo: "12" }]), texto("Danilo, a casa do Tiradentes tem os 3 quartos que você queria. Prefere visitar terça às 10h ou quarta às 15h?")];
+  await rodar();
+  await rodar(); // não repete
+  igual([enviados.length, avisos.length, pedidos.length], [1, 1, 2]);
+  assert(textos()[0].startsWith("Danilo, a casa do Tiradentes") && k.fluxo_estado.ia && k.fluxo_estado.retomar.vezes.length === 1);
+  igual(pedidos[0].tools.map((t: any) => t.name), ["buscar_imoveis", "consultar_agenda"]);
+
+  // Cliente respondeu e parou de novo: nova decisão. A IA pode preferir não mandar
+  k.ultima_entrada_em = ha(22.8);
+  roteiro = [texto("NÃO ENVIAR: já comprou outro imóvel")];
+  await rodar();
+  igual([enviados.length, k.fluxo_estado.retomar.motivo], [1, "já comprou outro imóvel"]);
+  k.ultima_entrada_em = ha(22.7);
+  roteiro = [texto("Veja https://portal.com/casa")];
+  await rodar();
+  igual(enviados.length, 1);
+  // Corretor assumiu enquanto a IA escrevia
+  k.ultima_entrada_em = ha(22.6);
+  roteiro = [() => (k.status = "humano", texto("Oi!"))];
+  await rodar();
+  igual(enviados.length, 1);
+} });

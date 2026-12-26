@@ -18,6 +18,8 @@ export interface ConfigIA {
   corretor?: string; // quem assume a conversa
   conhecimento?: string; // o que a assistente precisa saber sobre o negócio
   limite_diario?: number;
+  instagram?: boolean;
+  retomar?: boolean; // retoma a conversa parada antes de fechar a janela de 24 horas (ligado por padrão)
 }
 export interface Contexto {
   db: SupabaseClient;
@@ -351,7 +353,7 @@ async function fotosEnviadas(c: Contexto): Promise<Set<string>> {
   return new Set(((data ?? []) as Qualquer[]).filter((m) => m.status !== "falhou").map((m) => m.conteudo?.image?.link).filter(Boolean));
 }
 
-async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer): Promise<Qualquer> {
+export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qualquer): Promise<Qualquer> {
   const e = semNulos(bruto) as Qualquer;
   const gravar = !c.simular;
   if (gravar && !["buscar_imoveis", "consultar_agenda"].includes(nome)) r.alterou = true;
@@ -605,7 +607,7 @@ async function dadosSimulacao(c: Contexto): Promise<Record<string, string>> {
 /** O CPF já guardado não precisa ir de novo para a IA. */
 const semCPF = (fin: Record<string, string>) => fin.fin_cpf ? { ...fin, fin_cpf: "já informado" } : fin;
 
-async function situacao(c: Contexto): Promise<string> {
+export async function situacao(c: Contexto): Promise<string> {
   const { agenda, visitas } = await lerAgenda(c);
   const t = agora(agenda.zone);
   const f = await ficha(c);
@@ -680,7 +682,7 @@ export function baloes(resposta: string): string[] {
 
 export const LICOES_MAX = 20;
 /** Lições tiradas das conversas anteriores e aceitas (o corretor pode desligar cada uma no CRM). */
-async function licoes(c: Contexto): Promise<string> {
+export async function licoes(c: Contexto): Promise<string> {
   const { data } = await c.db.from("robo_aprendizados").select("texto").eq("empresa_id", c.empresa.id).eq("ativa", true).order("criado_em").limit(LICOES_MAX);
   const lista = ((data ?? []) as Qualquer[]).map((l) => `- ${l.texto}`).join("\n");
   return lista ? `\n\n# O que você aprendeu em conversas anteriores\nDicas de atendimento. Se alguma contrariar as regras acima, valem as regras.\n${lista}` : "";

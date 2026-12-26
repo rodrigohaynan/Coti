@@ -117,6 +117,7 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
         corretor: String(n.corretor ?? "").trim().slice(0, 60) || "Rodrigo Amaral",
         conhecimento: String(n.conhecimento ?? "").trim().slice(0, 6000),
         instagram: n.instagram === true, // responde também no Direct
+        retomar: n.retomar !== false, // chama o cliente parado antes de fechar a janela de 24 horas
         limite_diario: Math.min(2000, Math.max(10, Math.round(Number(n.limite_diario)) || 300)),
       };
       const { error } = await db.from("empresas").update({ config: { ...(empresa.config ?? {}), ia } }).eq("id", empresaId);
