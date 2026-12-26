@@ -380,7 +380,7 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
       if (certos.length || !base.length) return { total: certos.length, imoveis: certos.slice(0, 5).map((i) => paraIA(i, c.empresa.config?.site)) };
       return {
         total: 0,
-        aviso: "Nada com esses critérios. Estes são os outros disponíveis, e NÃO se sabe se ficam perto do bairro pedido: nunca diga que são próximos. Diga que não tem lá agora e que o corretor pode procurar. Se ainda não sabe se ele quer comprar ou alugar, ou até que valor, pergunte uma dessas coisas antes de oferecer. Cite no máximo dois que combinem, com o bairro de cada um.",
+        aviso: "Nada com esses critérios. Estes são os outros disponíveis, e NÃO se sabe se ficam perto do bairro pedido: nunca diga que são próximos. Diga que não tem lá agora e que o corretor pode procurar. Se ainda não sabe se ele quer comprar ou alugar, pergunte só isso agora e deixe o valor para a mensagem seguinte. Se já sabe, pergunte só o valor. Cite no máximo dois que combinem, com o bairro de cada um.",
         imoveis: base.slice(0, 3).map((i) => paraIA(i, c.empresa.config?.site)),
       };
     }
@@ -643,7 +643,7 @@ export async function situacao(c: Contexto): Promise<string> {
   }
   const anuncios = await emAnuncio(c);
   if (anuncios.length) {
-    linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Se ele chegar sem dizer de qual imóvel fala, provavelmente veio daí: pergunte se é sobre esse.`);
+    linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Se ele chegar sem dizer de qual imóvel fala, talvez tenha vindo daí: pergunte se é sobre esse, sem afirmar que ele viu o anúncio.`);
   }
   return "# Situação agora\n" + linhas.join("\n");
 }
