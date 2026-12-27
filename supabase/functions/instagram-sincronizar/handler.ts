@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { completarFicha, iaDisponivel, iaLiberada, iaLigada, passouDoLimite } from "../_shared/agente.ts";
 import { avisar } from "../_shared/avisos.ts";
+import { respondeuPergunta } from "../_shared/pergunta.ts";
 import { assinar, comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
 import { tokenRecusado } from "../_shared/whatsapp.ts";
 import { processarMensagem, respostaPendente } from "../whatsapp-webhook/handler.ts";
@@ -148,7 +149,7 @@ const simples = (s: string) => s.replace(/[*\s]+/g, "").toLowerCase();
 async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG) {
   const { data: contato } = await db.from("contatos").select("id").eq("empresa_id", canal.empresa_id).eq("wa_id", m.outro.id).maybeSingle();
   if (!contato) return;
-  const { data: conversa } = await db.from("conversas").select("id, status, ultima_mensagem_em")
+  const { data: conversa } = await db.from("conversas").select("id, status, fluxo_estado, ultima_mensagem_em")
     .eq("contato_id", contato.id).eq("canal_id", canal.id).neq("status", "encerrada").maybeSingle();
   if (!conversa) return;
   const { data: saidas } = await db.from("mensagens").select("texto, tipo, wa_message_id, criado_em")
@@ -176,8 +177,9 @@ async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG
     criado_em: quando,
   }, { onConflict: "wa_message_id", ignoreDuplicates: true }).select("id");
   if (!nova?.length) return;
+  const segue = respondeuPergunta(conversa); // só respondeu a uma dúvida do robô, que continua a conversa
   await db.from("conversas").update({
-    status: "humano",
+    ...(segue ? { fluxo_estado: segue } : { status: "humano" }),
     ...(quando > (conversa.ultima_mensagem_em ?? "") ? { ultima_mensagem: texto.slice(0, 200), ultima_mensagem_em: quando } : {}),
   }).eq("id", conversa.id);
 }

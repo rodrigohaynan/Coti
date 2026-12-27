@@ -7,8 +7,8 @@ Deno.serve(async (req) => {
   const db = clienteAdmin();
   const { data } = await db.from("instagram_agendador").select("chave").maybeSingle();
   if (!data?.chave || req.headers.get("x-chave") !== data.chave) return new Response("não autorizado", { status: 401 });
-  const { ensaio, empresa, mensagens } = await req.json().catch(() => ({}));
-  if (empresa && Array.isArray(mensagens)) return Response.json(await ensaiarAtendimento(db, String(empresa), mensagens));
+  const { ensaio, empresa, mensagens, conversa } = await req.json().catch(() => ({}));
+  if (empresa && Array.isArray(mensagens)) return Response.json(await ensaiarAtendimento(db, String(empresa), mensagens, conversa));
   if (ensaio) return Response.json(await ensaiar(db, String(ensaio)));
   const trabalho = retomarTudo(db).catch((e) => console.error("robo retomar", e));
   // deno-lint-ignore no-explicit-any

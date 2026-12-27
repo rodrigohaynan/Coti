@@ -7,6 +7,7 @@
 import { clienteAdmin, CORS, json, papelNaEmpresa, usuarioDaRequisicao } from "../_shared/supabase.ts";
 import { enviar, ErroWhatsApp, payloadImagem, payloadSaida, payloadTemplate } from "../_shared/whatsapp.ts";
 import { fichaDoImovel } from "../_shared/imoveis.ts";
+import { respondeuPergunta } from "../_shared/pergunta.ts";
 
 const JANELA_MS = 24 * 60 * 60 * 1000;
 
@@ -24,7 +25,7 @@ Deno.serve(async (req) => {
   const db = clienteAdmin();
   const { data: conversa } = await db
     .from("conversas")
-    .select("id, empresa_id, canal_id, status, atribuida_a, ultima_entrada_em, contatos(wa_id), canais_whatsapp(phone_number_id), empresas(config)")
+    .select("id, empresa_id, canal_id, status, fluxo_estado, atribuida_a, ultima_entrada_em, contatos(wa_id), canais_whatsapp(phone_number_id), empresas(config)")
     .eq("id", conversa_id)
     .maybeSingle();
   if (!conversa) return json({ erro: "Conversa não encontrada" }, 404);
@@ -95,9 +96,10 @@ Deno.serve(async (req) => {
     erro,
   }).select("*").single();
 
-  // Atendente respondeu: a conversa passa a ser humana
+  // Atendente respondeu: a conversa passa a ser humana, a não ser que fosse só uma dúvida do robô
+  const segue = erro ? null : respondeuPergunta(conversa);
   await db.from("conversas").update({
-    status: "humano",
+    ...(segue ? { fluxo_estado: segue } : { status: "humano" }),
     atribuida_a: conversa.atribuida_a ?? usuario.id,
     ultima_mensagem: textoHistorico.slice(0, 200),
     ultima_mensagem_em: new Date().toISOString(),

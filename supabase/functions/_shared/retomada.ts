@@ -160,10 +160,10 @@ async function retomar(db: SupabaseClient, k: Qualquer, agora: number): Promise<
 }
 
 /** Como o robô responderia a uma conversa inventada. Consulta de verdade, sem gravar nem enviar. */
-export async function ensaiarAtendimento(db: SupabaseClient, empresaId: string, mensagens: { de: string; texto: string }[]) {
+export async function ensaiarAtendimento(db: SupabaseClient, empresaId: string, mensagens: { de: string; texto: string }[], conversaId?: string) {
   const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle() as { data: Qualquer };
   const contato = { id: "00000000-0000-0000-0000-000000000000", nome: "Leandro Teste", wa_id: "ig:0" };
-  const r = await atender({ db, empresa, contato, simular: true }, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })));
+  const r = await atender({ db, empresa, contato, conversaId, simular: true }, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })));
   return { textos: r.textos, acoes: r.acoes, transferir: r.transferir };
 }
 /** Mostra o que seria escrito, sem enviar nem anotar. */

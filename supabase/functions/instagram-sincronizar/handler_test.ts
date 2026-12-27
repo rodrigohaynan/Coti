@@ -379,3 +379,25 @@ Deno.test({ name: "cliente escreve enquanto o robô pensa: uma resposta só, com
   igual(enviados.length, 1);
   assert(JSON.stringify(pedidos.at(-1).messages).includes("Mas quero comprar outra"));
 } });
+
+Deno.test({ name: "dúvida ao corretor: avisa, ele responde pelo Instagram e o robô continua sabendo", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  conversas.c1 = [msg(ANA, "Qual o endereço da 115?", 5)];
+  roteiro = [usa("perguntar_ao_corretor", { pergunta: "Qual o endereço do cód. 115?" }), diz("Vou confirmar com o Rodrigo e te respondo por aqui.")];
+  await ler();
+  igual([enviados.length, conversa().status, conversa().fluxo_estado.pergunta.texto], [1, "bot", "Qual o endereço do cód. 115?"]);
+  conversas.c1.push(msg(EU, "Rua das Flores, 41", 60));
+  await ler();
+  igual([conversa().status, !!conversa().fluxo_estado.pergunta.respondida_em], ["bot", true]);
+  conversas.c1.push(msg(ANA, "Obrigado", 0));
+  roteiro = [diz("Por nada! Quer marcar uma visita?")];
+  await ler();
+  igual(enviados.length, 2);
+  assert(pedidos.at(-1).system[1].text.includes('vale mais que o catálogo:\n- "Rua das Flores, 41"'));
+  // Passada a janela da resposta, mensagem do corretor volta a significar que ele assumiu
+  conversa().fluxo_estado.pergunta.respondida_em = new Date(Date.now() - 20 * 60e3).toISOString();
+  conversas.c1.push(msg(EU, "Deixa que eu continuo daqui", 50));
+  await ler();
+  igual(conversa().status, "humano");
+} });

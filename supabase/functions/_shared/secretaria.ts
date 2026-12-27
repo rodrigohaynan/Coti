@@ -39,6 +39,7 @@ const camposImovel = {
   tipo: texto("Tipo", { enum: TIPOS }),
   bairro: texto("Bairro"),
   cidade: texto("Cidade"),
+  endereco: texto("Rua e número. Não aparece no site: a assistente passa ao cliente que pedir"),
   valor: texto("Preço, como ele falou. Exemplo: 260 mil"),
   quartos: numero("Quartos"),
   banheiros: numero("Banheiros"),
@@ -415,7 +416,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         imoveis: lista.sort((a, b) => String(b.codigo).localeCompare(String(a.codigo), "pt-BR", { numeric: true })).slice(0, 25).map((i) =>
           semNulos({
             codigo: i.codigo, titulo: i.titulo, finalidade: i.finalidade, tipo: i.tipo, bairro: i.bairro, cidade: i.cidade, preco: preco(i.valor, i.finalidade), quartos: i.quartos, status: statusDe(i),
-            fotos: i.crm?.photos?.length ?? (i.foto_url ? 1 : 0), ...(lista.length <= 3 ? { banheiros: i.crm?.baths || null, area_m2: i.area_m2 && Number(i.area_m2), descricao: i.descricao?.slice(0, 900), pagina: paginaDoImovel(c.empresa.config?.site, i.codigo) } : {}),
+            fotos: i.crm?.photos?.length ?? (i.foto_url ? 1 : 0), ...(lista.length <= 3 ? { endereco: i.crm?.address || null, banheiros: i.crm?.baths || null, area_m2: i.area_m2 && Number(i.area_m2), descricao: i.descricao?.slice(0, 900), pagina: paginaDoImovel(c.empresa.config?.site, i.codigo) } : {}),
           })
         ),
       };
@@ -434,8 +435,8 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       const d = dadosImovel(e), fotos = e.usar_fotos ? await fotosNovas(c) : [];
       if (e.valor && !d.valor) return { erro: "Não entendi o preço." };
       if (STATUS.includes(e.status)) d.status = e.status;
-      const antes: Qualquer = { ...i, banheiros: i.crm?.baths, status: statusDe(i) };
-      const nomes: Record<string, string> = { titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", valor: "Preço", quartos: "Quartos", banheiros: "Banheiros", area_m2: "Área", descricao: "Descrição", status: "Disponibilidade" };
+      const antes: Qualquer = { ...i, banheiros: i.crm?.baths, endereco: i.crm?.address, status: statusDe(i) };
+      const nomes: Record<string, string> = { titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", endereco: "Endereço", valor: "Preço", quartos: "Quartos", banheiros: "Banheiros", area_m2: "Área", descricao: "Descrição", status: "Disponibilidade" };
       const mudou = Object.keys(d).filter((k) => String(k === "valor" || k === "area_m2" ? Number(antes[k]) : antes[k] ?? "") !== String(d[k]));
       if (!mudou.length && !fotos.length) return { aviso: "Já está assim no cadastro: nada a mudar." };
       const mostra = (k: string, v: Qualquer) => k === "valor" ? preco(v, d.finalidade ?? i.finalidade) : v || "vazio";
@@ -508,6 +509,7 @@ function dadosImovel(e: Qualquer): Qualquer {
       tipo: e.tipo,
       bairro: e.bairro && String(e.bairro).trim().slice(0, 80),
       cidade: e.cidade && String(e.cidade).trim().slice(0, 80),
+      endereco: e.endereco && String(e.endereco).replace(/\s+/g, " ").trim().slice(0, 160),
       valor: e.valor ? emReais(e.valor) || undefined : undefined,
       quartos: inteiro(e.quartos, 30),
       banheiros: inteiro(e.banheiros, 30),
@@ -519,6 +521,7 @@ function dadosImovel(e: Qualquer): Qualquer {
 const resumoImovel = (d: Qualquer) =>
   [
     `${d.tipo} para ${d.finalidade === "venda" ? "venda" : "alugar"}, ${d.bairro}, ${d.cidade}`,
+    d.endereco && `Endereço (não vai ao site): ${d.endereco}`,
     preco(d.valor, d.finalidade),
     [d.quartos && `${d.quartos} quarto(s)`, d.banheiros && `${d.banheiros} banheiro(s)`, d.area_m2 && `${d.area_m2} m²`].filter(Boolean).join(", "),
   ].filter(Boolean).join("\n");
@@ -558,7 +561,7 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
       const { error } = await c.db.from("imoveis").insert({
         empresa_id: c.empresa.id, codigo, titulo: d.titulo, finalidade: d.finalidade, tipo: d.tipo, bairro: d.bairro, cidade: d.cidade, valor: d.valor, quartos: d.quartos || null,
         area_m2: d.area_m2 || null, descricao: d.descricao || null, foto_url: fotos[0] ?? null, ativo: true,
-        crm: { intent: d.finalidade === "venda" ? "Comprar" : "Locação anual", status: "Disponível", baths: d.banheiros || 0, sourceId: "", checkedAt: "", priceHistory: [], photos: fotos },
+        crm: { intent: d.finalidade === "venda" ? "Comprar" : "Locação anual", status: "Disponível", address: d.endereco || "", baths: d.banheiros || 0, sourceId: "", checkedAt: "", priceHistory: [], photos: fotos },
       });
       if (!error) break;
       if (t >= 2 || !/duplicate/i.test(error.message)) throw error; // o código foi usado neste instante: tenta o próximo
@@ -567,8 +570,9 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
     const i = (await imoveisDe(c)).find((x) => x.id === d.id);
     if (!i) return { erro: "Esse imóvel não existe mais." };
     codigo = i.codigo;
-    const { banheiros, status, ...linha } = d.mudar, crm = { ...(i.crm ?? {}) };
+    const { banheiros, endereco, status, ...linha } = d.mudar, crm = { ...(i.crm ?? {}) };
     if (banheiros !== undefined) crm.baths = banheiros;
+    if (endereco !== undefined) crm.address = endereco;
     if (linha.valor && Number(i.valor) !== linha.valor) crm.priceHistory = [...(crm.priceHistory ?? []), { at: new Date().toISOString(), old: Number(i.valor) || 0, new: linha.valor }];
     if (linha.finalidade) crm.intent = linha.finalidade === "venda" ? "Comprar" : "Locação anual";
     if (status) {

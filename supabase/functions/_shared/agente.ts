@@ -275,9 +275,15 @@ export const FERRAMENTAS = [
     }),
   },
   {
+    name: "perguntar_ao_corretor",
+    description:
+      "Avisa o corretor no celular de uma dúvida pontual do cliente que não está no catálogo nem no que você sabe (endereço, condomínio, IPTU, se aceita pet). Ele responde nesta mesma conversa e você continua o atendimento. Use sempre que for dizer que vai confirmar algo com ele: sem isso, ele não fica sabendo.",
+    input_schema: objeto({ pergunta: texto("A dúvida em uma frase, com o código do imóvel") }, ["pergunta"]),
+  },
+  {
     name: "chamar_corretor",
     description:
-      "Passa a conversa para o corretor, que recebe um aviso no celular com o resumo. Use quando: o cliente pedir uma pessoa; estiver irritado, reclamando ou decepcionado; quiser negociar preço, fazer proposta ou tratar de documentos; for remarcar ou cancelar visita; os dados da simulação estiverem prontos; quiser vender ou anunciar e já tiver passado os dados do imóvel; ou você não souber responder.",
+      "Passa a conversa para o corretor, que recebe um aviso no celular com o resumo. Use quando: o cliente pedir uma pessoa; estiver irritado, reclamando ou decepcionado; quiser negociar preço, fazer proposta ou tratar de documentos; for remarcar ou cancelar visita; os dados da simulação estiverem prontos; quiser vender ou anunciar e já tiver passado os dados do imóvel. Para uma dúvida pontual que você não sabe responder, use perguntar_ao_corretor.",
     input_schema: objeto({
       resumo: texto("Resumo para o corretor em até 2 frases: o que o cliente quer, o que já foi tratado e como ele está"),
       motivo: texto("Motivo em poucas palavras"),
@@ -303,6 +309,7 @@ function paraIA(i: Qualquer, site: unknown) {
     finalidade: i.finalidade,
     tipo: i.tipo,
     bairro: i.bairro,
+    endereco: crm.address || null,
     cidade: i.cidade,
     valor: formatarValor(i.valor) ?? "sob consulta",
     quartos: i.quartos,
@@ -516,6 +523,17 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
       }
       return { ok: true, ...(aviso ? { aviso } : {}) };
     }
+    case "perguntar_ao_corretor": {
+      const pergunta = String(e.pergunta ?? "").trim().slice(0, 300);
+      r.acoes.push(`Perguntou ao corretor: ${pergunta}`);
+      if (gravar) {
+        const f = await ficha(c);
+        await avisar(c.db, c.empresa.id, { titulo: `❓ ${f?.nome ?? c.contato?.nome ?? "Um cliente"} quer saber`, texto: `${pergunta} Responda na conversa, e a assistente continua.`, cliente: f?.id });
+        const { data: k } = await c.db.from("conversas").select("fluxo_estado").eq("id", c.conversaId!).maybeSingle();
+        await c.db.from("conversas").update({ fluxo_estado: { ...(k?.fluxo_estado ?? {}), pergunta: { texto: pergunta, em: new Date().toISOString() } } }).eq("id", c.conversaId!);
+      }
+      return { ok: true, proximo: "Diga ao cliente que vai confirmar isso com o corretor e que a resposta chega por aqui. Não peça telefone para isso. Se fizer sentido, siga com outro ponto." };
+    }
     case "chamar_corretor": {
       r.transferir = true;
       r.acoes.push(`Chamou o corretor (${e.motivo ?? "sem motivo"}): ${e.resumo ?? ""}`);
@@ -585,7 +603,10 @@ ${formato}
 - Quem quer vender, alugar ou anunciar o próprio imóvel: descubra cidade, bairro, tipo e valor pretendido, um por vez, e passe para o ${primeiro}.
 
 # Regras que não podem ser quebradas
-- Preço, características, endereço e disponibilidade só podem vir de buscar_imoveis. Se a informação não estiver lá, diga que vai confirmar com o ${primeiro}. Nunca invente nem estime.
+- Preço, características, endereço e disponibilidade só podem vir de buscar_imoveis ou do que o ${primeiro} escreveu nesta conversa. Se a informação não estiver lá, use perguntar_ao_corretor. Nunca invente nem estime.
+- O que o ${primeiro} escreveu ao cliente é verdade, mesmo que não esteja no catálogo. Nunca corrija, negue nem ponha em dúvida. A pergunta que ele já respondeu está resolvida: não prometa confirmar de novo nem peça telefone para isso.
+- Endereço: passe só quando o cliente pedir.
+- Se o cliente só agradecer depois de receber a resposta, seja breve e proponha o próximo passo, como a visita.
 - O único link de imóvel que você pode mandar é o campo "pagina" de buscar_imoveis, copiado sem mudar nada. Nunca mande nem cite anúncio de outro site ou portal.
 - Horário só de consultar_agenda. Visita marcada é "reservada", e o ${primeiro} confirma.
 - Não prometa desconto, aprovação de crédito, taxa, parcela, valorização nem prazo. Não dê parecer jurídico ou tributário.
@@ -612,6 +633,12 @@ async function dadosSimulacao(c: Contexto): Promise<Record<string, string>> {
 /** O CPF já guardado não precisa ir de novo para a IA. */
 const semCPF = (fin: Record<string, string>) => fin.fin_cpf ? { ...fin, fin_cpf: "já informado" } : fin;
 
+/** O que o corretor respondeu pessoalmente. No histórico, essas mensagens parecem da assistente. */
+async function doCorretor(c: Contexto): Promise<string[]> {
+  if (!c.conversaId) return [];
+  const { data } = await c.db.from("mensagens").select("texto, status").eq("conversa_id", c.conversaId).eq("direcao", "saida").eq("autor", "atendente").order("criado_em", { ascending: false }).limit(8);
+  return ((data ?? []) as Qualquer[]).filter((m) => m.texto && m.status !== "falhou" && !m.texto.startsWith("[")).reverse().map((m) => m.texto.slice(0, 500));
+}
 async function emAnuncio(c: Contexto): Promise<string[]> {
   const { data } = await c.db.from("trafego_anuncios").select("imovel_id, auditoria").eq("empresa_id", c.empresa.id).order("criado_em", { ascending: false }).limit(20);
   const ids = [...new Set(((data ?? []) as Qualquer[]).filter((a) => a.auditoria?.situacao === "No ar").map((a) => a.imovel_id).filter(Boolean))];
@@ -641,6 +668,8 @@ export async function situacao(c: Contexto): Promise<string> {
         ". Vale o que está aqui, mesmo que a conversa cite outro horário: o corretor pode ter mudado. Informe este dia e hora, sem apontar diferença nem dizer que ainda vai confirmar uma visita já confirmada.");
     }
   }
+  const ditas = await doCorretor(c);
+  if (ditas.length) linhas.push(`O próprio corretor escreveu ao cliente nesta conversa. É verdade e vale mais que o catálogo:\n${ditas.map((x) => `- "${x}"`).join("\n")}`);
   const anuncios = await emAnuncio(c);
   if (anuncios.length) {
     linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Se ele chegar sem dizer de qual imóvel fala, talvez tenha vindo daí: pergunte se é sobre esse, sem afirmar que ele viu o anúncio.`);
