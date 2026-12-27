@@ -401,3 +401,16 @@ Deno.test({ name: "ler a conversa completa só o que falta na ficha", ...opcoes,
 Deno.test("valores em reais escritos de vários jeitos", () => {
   igual(["40 mil", "R$ 40.000,00", "40000", "1,5 milhão", "40k", "não tenho", "11000.50"].map(emReais), [40000, 40000, 40000, 1500000, 40000, 0, 11001]);
 });
+
+Deno.test({ name: "só fala de anúncio com quem veio de um", ...opcoes, fn: async () => {
+  await preparar();
+  db.linhas("trafego_anuncios").push({ id: "a", empresa_id: "emp", imovel_id: "iz", auditoria: { situacao: "No ar" }, criado_em: "2026-01-01" });
+  db.linhas("imoveis").push({ id: "iz", empresa_id: "emp", codigo: "990", tipo: "Casa", bairro: "Jardim Nashville", ativo: true });
+  const visto = () => pedidos.at(-1).system[1].text;
+  roteiro = [texto("Oi! Em que posso ajudar?")];
+  await chega("Ola");
+  assert(visto().includes("Não há registro de como ele chegou") && !visto().includes("anúncio pago"));
+  roteiro = [texto("Oi!")];
+  await chega({ type: "text", text: { body: "Quero saber mais" }, referral: { headline: "Casa pronta", source_type: "ad" } });
+  assert(visto().includes("por este anúncio") && visto().includes("Casa pronta") && visto().includes("990"));
+} });

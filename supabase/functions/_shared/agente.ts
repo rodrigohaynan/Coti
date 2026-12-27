@@ -675,9 +675,13 @@ export async function situacao(c: Contexto): Promise<string> {
   }
   const ditas = await doCorretor(c);
   if (ditas.length) linhas.push(`O próprio corretor escreveu ao cliente nesta conversa. É verdade e vale mais que o catálogo:\n${ditas.map((x) => `- "${x}"`).join("\n")}`);
-  const anuncios = await emAnuncio(c);
+  // Só o WhatsApp informa de qual anúncio a pessoa veio. Sem esse sinal, ninguém "chegou pelo anúncio"
+  const veio = c.contato && !noInstagram(c) ? (await c.db.from("contatos").select("dados").eq("id", c.contato.id).maybeSingle()).data?.dados?.origem_anuncio : null;
+  if (veio) linhas.push(`Ele abriu a conversa por este anúncio: ${JSON.stringify(semNulos({ titulo: veio.headline, texto: String(veio.body ?? "").slice(0, 300) || null }))}.`);
+  else linhas.push("Não há registro de como ele chegou. Nunca diga que ele veio de um anúncio, nem que viu algum imóvel, se ele mesmo não disser. Se só cumprimentou, cumprimente e pergunte em que pode ajudar, sem citar imóvel.");
+  const anuncios = veio || noInstagram(c) ? await emAnuncio(c) : [];
   if (anuncios.length) {
-    linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Se ele chegar sem dizer de qual imóvel fala, talvez tenha vindo daí: pergunte se é sobre esse, sem afirmar que ele viu o anúncio.`);
+    linhas.push(`Imóveis em anúncio pago agora: ${anuncios.join("; ")}. Use só se ele falar de um imóvel sem dizer qual: pergunte se é esse, sem citar anúncio.`);
   }
   return "# Situação agora\n" + linhas.join("\n");
 }
