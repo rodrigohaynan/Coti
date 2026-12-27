@@ -22,7 +22,7 @@ const campos = {
   local: texto("Onde é"),
   duracao: { type: "number", description: "Minutos que o compromisso ocupa. Padrão 60" },
   valor: texto("Valor da conta, como ele falou"),
-  repetir: texto("Se repete. Em alterar, nao tira a repetição", { enum: [...REPETE, "nao"] }),
+  repetir: texto("Se repete. Fatura de cartão, luz, água, internet, telefone, aluguel, condomínio e mensalidade: sempre mensal, mesmo que ele não diga. Parcelada ou única: nao. Em alterar, nao tira a repetição", { enum: [...REPETE, "nao"] }),
   avisos: { type: "array", items: { type: "number" }, description: "Antecedência dos avisos em minutos, só se ele pedir diferente. Padrão: compromisso 1 dia, 12h, 3h, 2h e 1h antes; conta na véspera e no dia; lembrete na hora" },
   mesmo_assim: { type: "boolean", description: "true só se ele já soube do choque de horário e quis assim mesmo" },
 };
@@ -158,7 +158,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         ? await c.db.from("pessoal_itens").update(linha).eq("id", antigo.id)
         : await c.db.from("pessoal_itens").insert({ empresa_id: c.empresa.id, conversa_id: c.conversa.id, estado: "aberto", seguinte: false, ...linha });
       if (error) throw error;
-      return { ok: true, feito: antigo ? "Alterado" : "Anotado", ...mostrar({ ...linha, id: undefined }), ...(bloqueado ? { aviso: bloqueado } : {}) };
+      return { ok: true, feito: antigo ? "Alterado" : "Anotado", ...mostrar({ ...linha, id: undefined }), ...(tipo === "conta" ? { repetição: repetir ?? "nenhuma. Se é conta de todo mês, use alterar com repetir mensal" } : {}), ...(bloqueado ? { aviso: bloqueado } : {}) };
     }
     case "concluir":
     case "apagar": {
