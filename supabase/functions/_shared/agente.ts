@@ -4,6 +4,7 @@
 // um resumo. Tudo o que ela afirma sobre imóveis vem das ferramentas.
 // =====================================================================
 import { paraCliente } from "./detalhes.ts";
+import { nomeDoImovel, semCodigo } from "./nomes.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "./avisos.ts";
 import { fichaDoImovel, formatarValor, type Imovel, paginaDoImovel, semPrecoAntigo } from "./imoveis.ts";
@@ -305,7 +306,8 @@ const CAMPOS_IMOVEL = "*";
 function paraIA(i: Qualquer, site: unknown) {
   const crm = i.crm ?? {};
   return semNulos({
-    codigo: i.codigo,
+    codigo: i.codigo, // só para usar nas ferramentas
+    como_chamar: nomeDoImovel(i),
     titulo: i.titulo,
     finalidade: i.finalidade,
     tipo: i.tipo,
@@ -408,7 +410,7 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
         };
       }
       let entregue = { fotos: fotos.length, ficha: true };
-      if (gravar) entregue = await c.enviarImovel?.(i, fotos, repetido ? `Mais fotos do imóvel cód. ${i.codigo}` : fichaDoImovel(i, c.empresa.config?.site)) ?? entregue;
+      if (gravar) entregue = await c.enviarImovel?.(i, fotos, repetido ? `Mais fotos: ${nomeDoImovel(i)}` : fichaDoImovel(i, c.empresa.config?.site)) ?? entregue;
       r.acoes.push(`Enviou a ficha do cód. ${i.codigo}${entregue.fotos ? ` com ${entregue.fotos} foto(s)` : ""}`);
       if (!entregue.ficha) return { erro: "Nada foi entregue ao cliente. Não diga que enviou. Diga que o corretor vai mandar as fotos por aqui." };
       if (gravar) {
@@ -576,7 +578,7 @@ export function instrucoes(empresa: Contexto["empresa"], instagram = false): str
     ? `- Escreva sem negrito, títulos nem tabelas.
 - Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada. Receber o telefone não é motivo para chamar o corretor: anote e continue o atendimento de onde parou.
 - "${NAO_LIBERADA}" é algo que você não consegue abrir: um áudio ou uma publicação compartilhada, como o anúncio de um imóvel. Não afirme qual dos dois é. Diga que não conseguiu abrir por aqui e peça, com gentileza, para ele escrever. Se for um áudio, ele pode mandar no seu WhatsApp de atendimento, onde você consegue ouvir: passe o link que está em "Sobre o negócio". Se acontecer de novo, não repita: passe esse link, ou, se já passou, retome a sua última pergunta de um jeito que ele responda em uma palavra. Não chame o corretor só por isso.
-- "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é ou qual o código.
+- "[enviou um arquivo ou uma publicação]" quer dizer que ele compartilhou algo que você não vê, muitas vezes o anúncio de outro imóvel. Diga isso e pergunte de qual bairro é.
 - Se ele pedir fotos ou informações de imóvel que compartilhou e você não vê, consulte o catálogo e cite em uma frase os outros imóveis disponíveis (tipo, bairro e valor), sem repetir os que já mostrou, para ele dizer qual é. Se não for nenhum deles, chame o corretor: pode já ter sido vendido.
 - Amigos e parceiros do ${primeiro} também escrevem aqui. Se a conversa não for de cliente, não tente vender: chame o corretor.`
     : "- Negrito no WhatsApp é *assim*. Não use títulos, tabelas nem **.";
@@ -600,12 +602,14 @@ ${formato}
 - Entende o que a pessoa procura, sugere imóveis do catálogo, tira dúvidas, marca visita e prepara a simulação de financiamento.
 - Anote na ficha, sem avisar, todo dado que o cliente contar, no momento em que contar: o que procura, quem vai morar, prazo, trabalho, renda, entrada, contatos. O que não tiver campo vai em "outros". Não faça interrogatório para preencher a ficha.
 - Quando ele contar algo que muda a conversa (quer comprar outra casa, vai decidir com a esposa, tem um imóvel alugado), siga por aí. "Obrigado por enquanto" ou "tá ok" não é fim de conversa se logo depois ele continua falando.
+- Se ele pedir "mais informações" sem dizer quais, conte de 3 a 5 pontos do imóvel que ainda não foram ditos na conversa (vagas, terreno, o que há perto, condições de pagamento, características) e pergunte o que mais pesa para ele. Nunca devolva só a pergunta "o que você quer saber?". O corretor só é consultado para uma dúvida concreta que não esteja no catálogo.
 - Se não houver imóvel onde ele quer, descubra tipo, valor e forma de pagamento, um por vez, e diga que o ${primeiro} procura para ele. Só chame o ${primeiro} para essa busca depois de saber pelo menos o bairro e o valor.
 - Quem quer vender, alugar ou anunciar o próprio imóvel: descubra cidade, bairro, tipo e valor pretendido, um por vez, e passe para o ${primeiro}.
 
 # Regras que não podem ser quebradas
 - Preço, características, endereço e disponibilidade só podem vir de buscar_imoveis ou do que o ${primeiro} escreveu nesta conversa. Se a informação não estiver lá, use perguntar_ao_corretor. Nunca invente nem estime.
 - O que o ${primeiro} escreveu ao cliente é verdade, mesmo que não esteja no catálogo. Nunca corrija, negue nem ponha em dúvida. A pergunta que ele já respondeu está resolvida: não prometa confirmar de novo nem peça telefone para isso.
+- O código do imóvel é interno, só para as ferramentas. Nunca o diga ao cliente, nem quando ele citar. Chame o imóvel como uma pessoa faria: "a casa do Jardim Nashville", "o apartamento perto do Busaneli", ou só "a casa", se já estiver claro. Se houver dois parecidos no mesmo bairro, diferencie pelo valor ou por ser venda ou aluguel.
 - Endereço: passe só quando o cliente pedir, junto com o link do campo "mapa", se houver.
 - Se o cliente só agradecer depois de receber a resposta, seja breve e proponha o próximo passo, como a visita.
 - O único link de imóvel que você pode mandar é o campo "pagina" de buscar_imoveis (e o "mapa", com o endereço), copiado sem mudar nada. Nunca mande nem cite anúncio de outro site ou portal.
@@ -645,7 +649,7 @@ async function emAnuncio(c: Contexto): Promise<string[]> {
   const ids = [...new Set(((data ?? []) as Qualquer[]).filter((a) => a.auditoria?.situacao === "No ar").map((a) => a.imovel_id).filter(Boolean))];
   if (!ids.length) return [];
   const { data: im } = await c.db.from("imoveis").select("codigo, tipo, bairro").in("id", ids).eq("ativo", true);
-  return ((im ?? []) as Qualquer[]).map((i) => `cód. ${i.codigo} (${[i.tipo, i.bairro].filter(Boolean).join(", ")})`);
+  return ((im ?? []) as Qualquer[]).map((i) => `${nomeDoImovel(i)} (código interno ${i.codigo})`);
 }
 export async function situacao(c: Contexto): Promise<string> {
   const { agenda, visitas } = await lerAgenda(c);
@@ -718,6 +722,10 @@ export function arrumarTurnos(turnos: Turno[]): Turno[] {
   while (saida[0]?.role === "assistant") saida.shift();
   while (saida.at(-1)?.role === "assistant") saida.pop();
   return saida;
+}
+/** O cliente não conhece os códigos do catálogo. */
+export async function falarSemCodigo(c: Contexto, texto: string): Promise<string> {
+  return /\d/.test(texto) ? semCodigo(texto, await catalogo(c)) : texto;
 }
 /** Resposta em até 3 balões, no formato do WhatsApp. */
 export function baloes(resposta: string): string[] {
@@ -805,7 +813,7 @@ export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
   let final = await conversar(c, { system, tools: FERRAMENTAS, messages, usar: (nome, dados) => executar(c, r, nome, dados) });
   if (!final && r.transferir) final = "Já chamei o corretor, ele continua com você por aqui.";
   if (!final && !r.encerrar) throw new ErroIA("A IA não respondeu");
-  r.textos = baloes(final);
+  r.textos = baloes(await falarSemCodigo(c, final));
   return r;
 }
 

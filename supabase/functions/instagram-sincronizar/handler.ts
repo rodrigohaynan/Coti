@@ -147,6 +147,8 @@ async function garantirContato(db: SupabaseClient, empresaId: string, m: Mensage
 const simples = (s: string) => s.replace(/[*\s]+/g, "").toLowerCase();
 /** Resposta dada direto no aplicativo do Instagram: entra no histórico e o robô sai da conversa. */
 async function registrarMinha(db: SupabaseClient, canal: Qualquer, m: MensagemIG) {
+  // Cartão do anúncio que o próprio Instagram manda em nome da conta: vem sem texto nem mídia. Não é o corretor assumindo
+  if (m.formato === "arquivo" && !m.texto) return;
   const { data: contato } = await db.from("contatos").select("id").eq("empresa_id", canal.empresa_id).eq("wa_id", m.outro.id).maybeSingle();
   if (!contato) return;
   const { data: conversa } = await db.from("conversas").select("id, status, fluxo_estado, ultima_mensagem_em")

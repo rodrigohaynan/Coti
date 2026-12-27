@@ -4,7 +4,7 @@
 // =====================================================================
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import {
-  agora as relogio, atender, type Contexto, conversar, executar, FERRAMENTAS, fichaDoContato, iaLiberada, iaLigada, instrucoes, lerAgenda, licoes, passouDoLimite, type Resposta, situacao, somarDias,
+  agora as relogio, atender, type Contexto, conversar, executar, falarSemCodigo, FERRAMENTAS, fichaDoContato, iaLiberada, iaLigada, instrucoes, lerAgenda, licoes, passouDoLimite, type Resposta, situacao, somarDias,
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
 import { ehInstagram, semCartoes } from "./instagram.ts";
@@ -78,7 +78,7 @@ export async function escrever(c: Contexto): Promise<{ texto?: string; motivo?: 
   })).trim();
   const nao = final.match(/N[ÃA]O ENVIAR\s*:?\s*([^\n]*)/i);
   if (nao) return { motivo: nao[1] || "a IA preferiu não enviar" };
-  const texto = final.replace(/\*\*(.+?)\*\*/g, "*$1*").replace(/^["“]|["”]$/g, "").trim();
+  const texto = (await falarSemCodigo(c, final)).replace(/\*\*(.+?)\*\*/g, "*$1*").replace(/^["“]|["”]$/g, "").trim();
   if (!texto || texto.length > 700) return { motivo: "a IA não escreveu uma mensagem válida" };
   // Só o link do próprio site pode sair
   const site = String(c.empresa.config?.site ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");

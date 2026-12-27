@@ -373,7 +373,7 @@ Deno.test({ name: "cliente escreve enquanto o robô pensa: uma resposta só, com
   ];
   await ler();
   igual(enviados.length, 0);
-  assert(pedidos[0].system[1].text.includes("cód. 115 (Casa, Jardim Nashville)") && pedidos[0].system[1].text.includes("primeira mensagem"));
+  assert(pedidos[0].system[1].text.includes("casa do Jardim Nashville (código interno 115)") && pedidos[0].system[1].text.includes("primeira mensagem"));
   roteiro = [diz("Que ótimo! Em qual bairro?")];
   await ler();
   igual(enviados.length, 1);
@@ -400,4 +400,16 @@ Deno.test({ name: "dúvida ao corretor: avisa, ele responde pelo Instagram e o r
   conversas.c1.push(msg(EU, "Deixa que eu continuo daqui", 50));
   await ler();
   igual(conversa().status, "humano");
+} });
+
+Deno.test({ name: "cartão automático do Instagram não tira o robô; código do imóvel nunca chega ao cliente", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  db.linhas("imoveis").push({ id: "i115", empresa_id: "emp", codigo: "115", tipo: "Casa", bairro: "Jardim Nashville", ativo: true });
+  conversas.c1 = [msg(ANA, "Olá! Tenho interesse no imóvel código 115.", 70), msg(EU, "", 60)];
+  roteiro = [diz("Oi! O imóvel 115 custa R$ 259.000. Veja: https://site.com/imovel/115")];
+  await ler();
+  await ler();
+  igual([conversa().status, enviados.length], ["bot", 1]);
+  igual(JSON.stringify(enviados[0]).includes("A casa do Jardim Nashville custa R$ 259.000. Veja: https://site.com/imovel/115"), true);
 } });

@@ -73,7 +73,7 @@ Deno.test("ficha do imóvel", () => {
     link: "https://exemplo.com/12",
   });
   assert(f.includes("*Casa no Tiradentes*"));
-  assert(f.includes("Cód. 12 · Casa"));
+  assert(f.includes("Cód. 12 · Casa")); // sem página própria, o código é o único jeito de saber qual é
   assert(/R\$\s?450\.000/.test(f));
   assert(f.includes("3 quartos · 180 m²"));
 });

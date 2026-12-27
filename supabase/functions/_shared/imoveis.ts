@@ -47,7 +47,8 @@ export function fichaDoImovel(i: Imovel, site?: unknown): string {
   const local = [i.bairro, i.cidade].filter(Boolean).join(" – ");
   const linhas = [
     `🏡 *${i.titulo}*`,
-    `Cód. ${i.codigo}${i.tipo ? ` · ${i.tipo}` : ""}`,
+    // Com página própria, o código fica só no link
+    pagina ? i.tipo || null : `Cód. ${i.codigo}${i.tipo ? ` · ${i.tipo}` : ""}`,
     local ? `📍 ${local}` : null,
     valor ? `💰 ${valor}${i.finalidade === "aluguel" ? "/mês" : ""}` : null,
     [i.quartos ? `${i.quartos} quarto${i.quartos > 1 ? "s" : ""}` : null, i.area_m2 ? `${Number(i.area_m2)} m²` : null]

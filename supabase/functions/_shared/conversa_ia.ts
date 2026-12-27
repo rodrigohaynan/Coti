@@ -16,6 +16,7 @@ import {
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
 import { obedecer } from "./secretaria.ts";
+import { nomeDoImovel } from "./nomes.ts";
 import { conversasRecentes, ehInstagram, semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
 
@@ -72,7 +73,7 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
       const capa = await e.enviarSaida(payloadImagem(ev.wa_id, fotos[0], ficha), ficha, "image");
       const entregue = { fotos: capa ? 1 : 0, ficha: capa || (await soTexto()) };
       for (const f of entregue.ficha ? fotos.slice(1) : []) {
-        if (await e.enviarSaida(payloadImagem(ev.wa_id, f), `📷 Foto do imóvel cód. ${imovel.codigo}`, "image", true)) entregue.fotos++;
+        if (await e.enviarSaida(payloadImagem(ev.wa_id, f), `📷 Foto: ${nomeDoImovel(imovel)}`, "image", true)) entregue.fotos++;
       }
       if (!entregue.fotos) {
         await avisar(db, e.empresa.id, {
