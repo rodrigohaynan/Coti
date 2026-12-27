@@ -37,6 +37,7 @@ const falsoFetch = async (url: any, init?: any) => {
     const saida = typeof r === "function" ? r(c) : r;
     return saida instanceof Response ? saida : Response.json(saida);
   }
+  if (url.includes("nominatim")) return Response.json([{ lat: "-20.5320476", lon: "-54.6131346", display_name: "Rua X, Tiradentes" }]);
   if (url.includes("groq.com")) return Response.json({ text: "quero marcar uma visita" });
   if (url.startsWith("https://fcm.googleapis.com/")) {
     avisos.push(init);
@@ -368,4 +369,21 @@ Deno.test({ name: "retomada: escreve uma vez por silêncio e respeita quem não 
   roteiro = [() => (k.status = "humano", texto("Oi!"))];
   await rodar();
   igual(enviados.length, 1);
+} });
+
+Deno.test({ name: "ficha completa: secretária grava endereço, mapa e dados internos; o cliente nunca vê os internos", ...opcoes, fn: async () => {
+  await preparar();
+  const guarda = (proximo: any) => (_: any) => proximo;
+  roteiro = [usa(["alterar_imovel", { codigo: "12", endereco: "Rua X, 41", detalhes: [{ campo: "Suítes", valor: "1" }, { campo: "Condomínio (R$ por mês)", valor: "1.250,50" }, { campo: "Aceita pets", valor: "sim" }, { campo: "Valor mínimo aceito", valor: "430 mil" }, { campo: "Proprietário", valor: "Dona Ana" }], caracteristicas: ["Piscina", "piscina", "Quintal"] }]), guarda(texto("Posso?"))];
+  await chega("o endereço da 12 é Rua X 41, 1 suíte...");
+  roteiro = [usa(["confirmar", {}]), guarda(texto("Feito."))];
+  await chega("ok");
+  const crm = db.linhas("imoveis").find((i) => i.codigo === "12")!.crm;
+  igual([crm.address, crm.baths, crm.details, crm.internal], ["Rua X, 41", 2, { suites: 1, condoFee: 1250.5, pets: "Sim", features: ["Piscina", "Quintal"], lat: -20.532048, lng: -54.613135, geo: "rua" }, { minPrice: 430000, owner: "Dona Ana" }]);
+  // Cliente perguntando pelo mesmo imóvel
+  let visto = "";
+  roteiro = [usa(["buscar_imoveis", { codigo: "12" }]), (c: any) => (visto = JSON.stringify(c.messages.at(-1)), texto("É na Rua X, 41."))];
+  await chega("qual o endereço da 12?", "5567988887777");
+  assert(visto.includes("Rua X, 41") && visto.includes("maps?q=-20.532048,-54.613135") && visto.includes("Piscina, Quintal"));
+  assert(!visto.includes("Dona Ana") && !visto.includes("430000"));
 } });

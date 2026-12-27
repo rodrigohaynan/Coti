@@ -3,6 +3,7 @@
 // Acesso por conta de serviço do Google: a pessoa compartilha a agenda
 // com o e-mail dela. A chave fica só no segredo GOOGLE_AGENDA_CHAVE.
 // =====================================================================
+import { mapaDe } from "../_shared/detalhes.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { avisar } from "../_shared/avisos.ts";
 
@@ -83,9 +84,10 @@ export function evento(v: Qualquer, cliente: Qualquer, imovel: Qualquer, zona: s
   return {
     status: "confirmed",
     summary: `${v.status === "A confirmar" ? "A confirmar: visita" : "Visita"} ${cliente?.nome ?? "cliente"}${imovel?.codigo ? ` · cód. ${imovel.codigo}` : ""}`,
-    location: [imovel?.bairro, imovel?.cidade].filter(Boolean).join(", "),
+    location: [imovel?.crm?.address, imovel?.bairro, imovel?.cidade].filter(Boolean).join(", "),
     description: [
       imovel?.titulo,
+      mapaDe(imovel?.crm) && `Mapa: ${mapaDe(imovel?.crm)}`,
       cliente?.telefone && `WhatsApp: ${cliente.telefone}`,
       imovel?.codigo && site && `${site.replace(/\/$/, "")}/imovel/${imovel.codigo}`,
       "Altere pelo CRM: mudanças feitas aqui não voltam para lá.",
@@ -137,7 +139,7 @@ export async function sincronizar(db: SupabaseClient, conta: Qualquer) {
   const unicos = (campo: string) => [...new Set(valem.map((v) => v[campo]).filter(Boolean))];
   const [clientes, imoveis] = await Promise.all([
     db.from("crm_clientes").select("id, nome, telefone").in("id", unicos("cliente_id")),
-    db.from("imoveis").select("id, codigo, titulo, bairro, cidade").in("id", unicos("imovel_id")),
+    db.from("imoveis").select("id, codigo, titulo, bairro, cidade, crm").in("id", unicos("imovel_id")),
   ]);
   if (clientes.error || imoveis.error) throw clientes.error ?? imoveis.error;
   const de = (lista: Qualquer, id: string) => ((lista.data ?? []) as Qualquer[]).find((x) => x.id === id);

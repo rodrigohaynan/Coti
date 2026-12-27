@@ -316,10 +316,10 @@ Deno.test({ name: "teste no CRM não grava nem envia", ...opcoes, fn: async () =
 Deno.test({ name: "print de imóvel vira ficha, sem inventar campo", ...opcoes, fn: async () => {
   await preparar();
   const ler = (extra: any = {}) => tratarAcao(db as any, "u", "atendente", { empresa_id: "emp", acao: "ler_imovel", prints: [{ tipo: "image/jpeg", dados: "A".repeat(400) }], ...extra });
-  roteiro = [usa(["registrar_imovel", { encontrou: true, titulo: "Casa com vidro fumê", tipo: "Casa", modalidade: "Comprar", preco: 259000, area_m2: 62, quartos: -1, descricao: "✅ Quintal" }]),
+  roteiro = [usa(["registrar_imovel", { encontrou: true, titulo: "Casa com vidro fumê", tipo: "Casa", modalidade: "Comprar", preco: 259000, area_m2: 62, quartos: -1, endereco: "Rua A, 1", uf: "ms", detalhes: [{ campo: "Suítes", valor: "1" }, { campo: "Proprietário", valor: "Zé" }], caracteristicas: ["Quintal"], descricao: "✅ Quintal" }]),
     usa(["registrar_imovel", { encontrou: false }]), texto("não sei")];
   const r = await ler({ texto: "Guaicurus" });
-  igual([r.status, r.dados.ficha], [200, { title: "Casa com vidro fumê", type: "Casa", intent: "Comprar", price: 259000, city: "", neighborhood: "", beds: 0, baths: 0, area: 62, notes: "✅ Quintal" }]);
+  igual([r.status, r.dados.ficha], [200, { title: "Casa com vidro fumê", type: "Casa", intent: "Comprar", price: 259000, city: "", neighborhood: "", beds: 0, baths: 0, area: 62, uf: "MS", address: "Rua A, 1", details: { suites: 1, features: ["Quintal"] }, notes: "✅ Quintal" }]);
   igual(pedidos[0].messages[0].content.map((c: any) => c.type), ["image", "text"]);
   assert(pedidos[0].messages[0].content[1].text.includes("Guaicurus"));
   igual(db.linhas("robo_uso")[0].respostas, 1);

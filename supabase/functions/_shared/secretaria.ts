@@ -12,6 +12,7 @@ import {
 } from "./agente.ts";
 import { formatarValor, paginaDoImovel } from "./imoveis.ts";
 import { instante, JANELA, linkWhatsApp, mandar } from "./lembretes.ts";
+import { DETALHES, internosDe, INTERNOS, juntarCampos, juntarCaracteristicas, lerCampos, localizar, paraCliente } from "./detalhes.ts";
 import { normalizar } from "./motor.ts";
 import { baixarMidia } from "./whatsapp.ts";
 
@@ -44,6 +45,11 @@ const camposImovel = {
   quartos: numero("Quartos"),
   banheiros: numero("Banheiros"),
   area_m2: numero("Área construída em m²"),
+  detalhes: {
+    type: "array", description: "Outras informações que ele passou, uma por campo. Proprietário, valor mínimo, comissão, chaves e anotações só ele vê. Valor vazio apaga.",
+    items: objeto({ campo: texto("Campo", { enum: [...Object.keys(DETALHES), ...Object.keys(INTERNOS)] }), valor: texto("Valor. Em aceita/exclusividade, Sim ou Não") }, ["campo", "valor"]),
+  },
+  caracteristicas: { type: "array", items: { type: "string" }, description: "Itens como Quintal, Churrasqueira, Piscina, Energia solar. São somados aos que já existem" },
   descricao: texto("Texto do anúncio para o cliente, com o que ele contou. Sem preço, sem dado do proprietário e sem inventar"),
 };
 const FERRAMENTAS = [
@@ -416,7 +422,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         imoveis: lista.sort((a, b) => String(b.codigo).localeCompare(String(a.codigo), "pt-BR", { numeric: true })).slice(0, 25).map((i) =>
           semNulos({
             codigo: i.codigo, titulo: i.titulo, finalidade: i.finalidade, tipo: i.tipo, bairro: i.bairro, cidade: i.cidade, preco: preco(i.valor, i.finalidade), quartos: i.quartos, status: statusDe(i),
-            fotos: i.crm?.photos?.length ?? (i.foto_url ? 1 : 0), ...(lista.length <= 3 ? { endereco: i.crm?.address || null, banheiros: i.crm?.baths || null, area_m2: i.area_m2 && Number(i.area_m2), descricao: i.descricao?.slice(0, 900), pagina: paginaDoImovel(c.empresa.config?.site, i.codigo) } : {}),
+            fotos: i.crm?.photos?.length ?? (i.foto_url ? 1 : 0), ...(lista.length <= 3 ? { ...paraCliente(i.crm), so_para_o_corretor: Object.keys(internosDe(i.crm)).length ? internosDe(i.crm) : null, banheiros: i.crm?.baths || null, area_m2: i.area_m2 && Number(i.area_m2), descricao: i.descricao?.slice(0, 900), pagina: paginaDoImovel(c.empresa.config?.site, i.codigo) } : {}),
           })
         ),
       };
@@ -427,7 +433,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       if (!d.valor) return { erro: "Falta o preço. Pergunte." };
       d.cidade ??= "Campo Grande";
       const fotos = e.usar_fotos ? await fotosNovas(c) : [];
-      return await preparar(c, nome, { ...d, fotos }, `Publicar imóvel novo:\n*${d.titulo}*\n${resumoImovel(d)}\nFotos: ${fotos.length || "nenhuma"}\n\n${d.descricao ?? ""}`.trim());
+      return await preparar(c, nome, { ...d, ...fichaDe(e), fotos }, `Publicar imóvel novo:\n*${d.titulo}*\n${resumoImovel(d)}\n${linhasDaFicha(e)}Fotos: ${fotos.length || "nenhuma"}\n\n${d.descricao ?? ""}`.trim());
     }
     case "alterar_imovel": {
       const i = porCodigo(await imoveisDe(c), e.codigo);
@@ -438,11 +444,13 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       const antes: Qualquer = { ...i, banheiros: i.crm?.baths, endereco: i.crm?.address, status: statusDe(i) };
       const nomes: Record<string, string> = { titulo: "Título", finalidade: "Finalidade", tipo: "Tipo", bairro: "Bairro", cidade: "Cidade", endereco: "Endereço", valor: "Preço", quartos: "Quartos", banheiros: "Banheiros", area_m2: "Área", descricao: "Descrição", status: "Disponibilidade" };
       const mudou = Object.keys(d).filter((k) => String(k === "valor" || k === "area_m2" ? Number(antes[k]) : antes[k] ?? "") !== String(d[k]));
-      if (!mudou.length && !fotos.length) return { aviso: "Já está assim no cadastro: nada a mudar." };
+      const ficha = fichaDe(e);
+      if (!mudou.length && !fotos.length && !ficha.campos.linhas.length && !ficha.itens.length) return { aviso: "Já está assim no cadastro: nada a mudar." };
       const mostra = (k: string, v: Qualquer) => k === "valor" ? preco(v, d.finalidade ?? i.finalidade) : v || "vazio";
       const linhas = mudou.map((k) => k === "descricao" ? `Descrição nova: ${d.descricao}` : `${nomes[k]}: ${mostra(k, antes[k])} → ${mostra(k, d[k])}`);
+      if (linhasDaFicha(e)) linhas.push(linhasDaFicha(e).trim());
       if (fotos.length) linhas.push(`Fotos: mais ${fotos.length}`);
-      return await preparar(c, nome, { id: i.id, mudar: Object.fromEntries(mudou.map((k) => [k, d[k]])), fotos }, `Alterar o cód. ${i.codigo}, ${i.titulo}:\n${linhas.join("\n")}`);
+      return await preparar(c, nome, { id: i.id, mudar: Object.fromEntries(mudou.map((k) => [k, d[k]])), ...ficha, fotos }, `Alterar o cód. ${i.codigo}, ${i.titulo}:\n${linhas.join("\n")}`);
     }
     case "criar_lembrete": {
       const { agenda } = await lerAgenda(c), h = hora(e.hora ?? "09:00");
@@ -518,6 +526,21 @@ function dadosImovel(e: Qualquer): Qualquer {
     }).filter(([, v]) => v !== undefined && v !== ""),
   );
 }
+const fichaDe = (e: Qualquer) => ({ campos: lerCampos(e.detalhes), itens: juntarCaracteristicas([], e.caracteristicas) });
+const linhasDaFicha = (e: Qualquer) => {
+  const { campos, itens } = fichaDe(e);
+  return [...campos.linhas, itens.length && `Características: ${itens.join(", ")}`].filter(Boolean).map((l) => l + "\n").join("");
+};
+/** Junta ao cadastro o que veio na ficha. Rua nova acha o ponto no mapa, a não ser que ele tenha sido marcado à mão ou por GPS. */
+async function comFicha(crm: Qualquer, d: Qualquer, local: Qualquer | null): Promise<Qualquer> {
+  const antes = { ...(crm.details ?? {}) };
+  if (local && antes.geo !== "gps" && antes.geo !== "manual") {
+    for (const k of ["lat", "lng", "geo"]) delete antes[k];
+    Object.assign(antes, await localizar(local));
+  }
+  const itens = juntarCaracteristicas(antes.features, d.itens);
+  return { ...crm, details: juntarCampos({ ...antes, features: itens }, d.campos?.details ?? {}), internal: juntarCampos(crm.internal, d.campos?.internal ?? {}) };
+}
 const resumoImovel = (d: Qualquer) =>
   [
     `${d.tipo} para ${d.finalidade === "venda" ? "venda" : "alugar"}, ${d.bairro}, ${d.cidade}`,
@@ -561,7 +584,7 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
       const { error } = await c.db.from("imoveis").insert({
         empresa_id: c.empresa.id, codigo, titulo: d.titulo, finalidade: d.finalidade, tipo: d.tipo, bairro: d.bairro, cidade: d.cidade, valor: d.valor, quartos: d.quartos || null,
         area_m2: d.area_m2 || null, descricao: d.descricao || null, foto_url: fotos[0] ?? null, ativo: true,
-        crm: { intent: d.finalidade === "venda" ? "Comprar" : "Locação anual", status: "Disponível", address: d.endereco || "", baths: d.banheiros || 0, sourceId: "", checkedAt: "", priceHistory: [], photos: fotos },
+        crm: await comFicha({ intent: d.finalidade === "venda" ? "Comprar" : "Locação anual", status: "Disponível", address: d.endereco || "", baths: d.banheiros || 0, sourceId: "", checkedAt: "", priceHistory: [], photos: fotos }, d, d.endereco ? d : null),
       });
       if (!error) break;
       if (t >= 2 || !/duplicate/i.test(error.message)) throw error; // o código foi usado neste instante: tenta o próximo
@@ -583,7 +606,7 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
       crm.photos = [...new Set([i.foto_url, ...(crm.photos ?? []), ...fotos])].filter(Boolean);
       linha.foto_url = i.foto_url ?? fotos[0];
     }
-    const { error } = await c.db.from("imoveis").update({ ...linha, crm }).eq("id", i.id);
+    const { error } = await c.db.from("imoveis").update({ ...linha, crm: await comFicha(crm, d, endereco ? { ...i, ...linha, endereco } : null) }).eq("id", i.id);
     if (error) throw error;
   }
   if (midias.length) await guardar(c, { fotos_ate: d.fotos.at(-1).em });
