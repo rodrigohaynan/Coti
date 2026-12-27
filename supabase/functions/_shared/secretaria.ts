@@ -18,17 +18,27 @@ import { baixarMidia } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
-interface Trabalho extends Contexto {
+export interface Trabalho extends Contexto {
   conversa: Qualquer;
   mensagemId: string;
   token: string;
 }
 
-export async function ehChefe(db: SupabaseClient, empresaId: string, waId: string): Promise<boolean> {
+/** Uma função da secretária: o que ela sabe e o que pode fazer. */
+export interface Oficio {
+  instrucoes: (c: Trabalho) => string;
+  situacao: (c: Trabalho) => Promise<string>;
+  ferramentas: Qualquer[];
+  executar: (c: Trabalho, r: Resposta, nome: string, dados: Qualquer) => Promise<Qualquer>;
+}
+
+/** O telefone decide a função: um cuida de imóveis e CRM, o outro da vida pessoal. */
+export async function ehChefe(db: SupabaseClient, empresaId: string, waId: string): Promise<"imoveis" | "pessoal" | false> {
   const fone = chaveFone(waId);
   if (!fone || !waId.startsWith("55")) return false;
-  const { data } = await db.from("ia_empresas").select("secretaria").eq("empresa_id", empresaId).maybeSingle();
-  return ((data?.secretaria ?? []) as string[]).includes(fone);
+  const { data } = await db.from("ia_empresas").select("secretaria, secretaria_pessoal").eq("empresa_id", empresaId).maybeSingle();
+  if (((data?.secretaria_pessoal ?? []) as string[]).includes(fone)) return "pessoal";
+  return ((data?.secretaria ?? []) as string[]).includes(fone) && "imoveis";
 }
 
 const TIPOS = ["Casa", "Apartamento", "Sobrado", "Terreno", "Comercial", "Kitnet", "Rural"];
@@ -151,6 +161,7 @@ function instrucoes(c: Trabalho): string {
 - Os áudios chegam transcritos, com 🎤, e podem ter nome ou número errado. Se um nome não bater com nenhum cliente, mostre os parecidos e pergunte.
 - Nunca diga que fez algo sem a ferramenta ter respondido ok nesta mensagem. Se ela der erro, conte.
 - "Me lembre" é criar_lembrete, e não anotação na ficha.
+- Este número trata só de imóveis, clientes e CRM. Compromisso pessoal, lista de compras, fatura ou conta a pagar fica com a secretária pessoal, que atende pelo número pessoal dele: diga isso em uma frase e não anote aqui.
 
 # Confirmação
 - cadastrar_imovel, alterar_imovel, cancelar_visita, unir_clientes e mandar_mensagem só preparam. Mostre o resumo que a ferramenta devolveu, completo, e pergunte se pode. Use confirmar só depois que ele aprovar em uma mensagem nova.
@@ -235,8 +246,8 @@ async function publicarFotos(c: Trabalho, midias: string[]): Promise<string[]> {
 // ---------------------------------------------------------------------
 // Ferramentas
 // ---------------------------------------------------------------------
-const ehData = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + "T12:00:00Z")) && somarDias(d, 0) === d;
-const hora = (h: unknown) => {
+export const ehData = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + "T12:00:00Z")) && somarDias(d, 0) === d;
+export const hora = (h: unknown) => {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(h ?? ""));
   return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
 };
@@ -259,21 +270,21 @@ const imoveisDe = async (c: Trabalho): Promise<Qualquer[]> => {
 const porCodigo = (lista: Qualquer[], codigo: unknown) => lista.find((i) => normalizar(String(i.codigo)) === normalizar(String(codigo ?? "").replace(/^c[óo]d(igo)?\.?\s*/i, "")));
 const statusDe = (i: Qualquer) => i.ativo ? "Disponível" : i.crm?.status && i.crm.status !== "Disponível" ? i.crm.status : "Indisponível";
 const preco = (v: Qualquer, finalidade: string) => `${formatarValor(v) ?? "sem preço"}${v && finalidade === "aluguel" ? "/mês" : ""}`;
-const quando = (v: Qualquer) => `${porExtenso(v.data)} às ${String(v.hora).slice(0, 5)}`;
+export const quando = (v: Qualquer) => `${porExtenso(v.data)} às ${String(v.hora).slice(0, 5)}`;
 
 async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer): Promise<Qualquer> {
   const e = semNulos(bruto) as Qualquer;
   if (!["ver_agenda", "buscar_clientes", "ver_cliente", "buscar_imoveis", "ver_lembretes"].includes(nome)) r.alterou = true;
   switch (nome) {
     case "ver_agenda": {
-      const { agenda, visitas, semAgenda } = await lerAgenda(c);
+      const { agenda, visitas, pessoais, semAgenda } = await lerAgenda(c);
       if (semAgenda) return { erro: "Não consegui ler a agenda." };
       const hoje = agora(agenda.zone), de = ehData(e.de) ? e.de : hoje.dia;
       const teto = somarDias(de, 31), ate = ehData(e.ate) && e.ate >= de ? (e.ate < teto ? e.ate : teto) : de;
       const [clientes, imoveis] = await Promise.all([clientesDe(c), imoveisDe(c)]);
       const { data: lembretes } = await c.db.from("crm_lembretes").select("id, texto, data, hora").eq("empresa_id", c.empresa.id).eq("cancelado", false).is("avisado_em", null).order("quando", { ascending: true }).limit(200);
       const dias = [];
-      for (let d = de; d <= ate && dias.length < 7; d = somarDias(d, 1)) dias.push({ dia: porExtenso(d), livres: horariosLivres(agenda, visitas, d, hoje) });
+      for (let d = de; d <= ate && dias.length < 7; d = somarDias(d, 1)) dias.push({ dia: porExtenso(d), livres: horariosLivres(agenda, [...visitas, ...pessoais], d, hoje) });
       return {
         visitas: visitas.filter((v) => v.data >= de && v.data <= ate && v.status !== "Cancelada")
           .sort((a, b) => `${a.data}${a.hora}`.localeCompare(`${b.data}${b.hora}`)).slice(0, 40)
@@ -290,7 +301,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       };
     }
     case "marcar_visita": {
-      const { agenda, visitas, semAgenda } = await lerAgenda(c);
+      const { agenda, visitas, pessoais, semAgenda } = await lerAgenda(c);
       if (semAgenda) return { erro: "Não consegui ler a agenda." };
       const antiga = e.visita_id ? visitas.find((v) => v.id === e.visita_id) : null;
       if (e.visita_id && !antiga) return { erro: "Não achei essa visita. Use ver_agenda." };
@@ -308,6 +319,8 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         if (bloqueio) return { aviso: `Esse dia está bloqueado${bloqueio.note ? ` (${bloqueio.note})` : ""}. Pergunte se marca mesmo assim.` };
         const outra = visitas.find((v) => v.id !== antiga?.id && v.data === data && v.status !== "Cancelada" && minutos(v.hora) < a + duracao && a < minutos(v.hora) + (v.duracao || 60));
         if (outra) return { aviso: `Já existe visita ${quando(outra)}. Pergunte se marca mesmo assim ou em outro horário.` };
+        const pessoal = pessoais.find((v) => v.data === data && minutos(v.hora) < a + duracao && a < minutos(v.hora) + (v.duracao || 60));
+        if (pessoal) return { aviso: `Ele tem um compromisso pessoal ${quando(pessoal)}. Pergunte se marca mesmo assim ou em outro horário.` };
       }
       const imovel_id = imovel?.id ?? antiga?.imovel_id ?? null;
       const linha = { data, hora: h, duracao, imovel_id, status: imovel_id ? "Confirmada" : "A confirmar", cliente_id: cliente.id };
@@ -613,18 +626,20 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
   return { ok: true, feito: p.acao === "cadastrar_imovel" ? `Publicado com o código ${codigo}` : `Cód. ${codigo} alterado`, fotos_salvas: fotos.length, pagina: paginaDoImovel(c.empresa.config?.site, codigo), ...extra };
 }
 
-const FEITO = /\b(anotei|salvei|marquei|remarquei|agendei|bloqueei|liberei|criei|cadastrei|publiquei|cancelei|alterei|atualizei|registrei|mandei|enviei|avisei|apaguei)\b/;
+const FEITO = /\b(anotei|salvei|marquei|remarquei|agendei|bloqueei|liberei|criei|cadastrei|publiquei|cancelei|alterei|atualizei|registrei|mandei|enviei|avisei|apaguei|adicionei|inclui|coloquei|risquei|conclui)\b/;
 
-export async function obedecer(c: Trabalho, turnos: Turno[]): Promise<Resposta> {
+export const IMOVEIS: Oficio = { instrucoes, situacao, ferramentas: FERRAMENTAS, executar };
+
+export async function obedecer(c: Trabalho, turnos: Turno[], oficio: Oficio = IMOVEIS): Promise<Resposta> {
   const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
   const messages = arrumarTurnos(turnos);
   if (!messages.length) return r;
-  const agora_ = await situacao(c);
+  const agora_ = await oficio.situacao(c);
   const falar = () => conversar(c, {
-    system: [{ type: "text", text: instrucoes(c), cache_control: { type: "ephemeral" } }, { type: "text", text: agora_ }],
-    tools: FERRAMENTAS,
+    system: [{ type: "text", text: oficio.instrucoes(c), cache_control: { type: "ephemeral" } }, { type: "text", text: agora_ }],
+    tools: oficio.ferramentas,
     messages,
-    usar: (nome, dados) => executar(c, r, nome, dados),
+    usar: (nome, dados) => oficio.executar(c, r, nome, dados),
     effort: "medium",
     voltas: 12,
     dica: " Diga a ele que não deu certo.",

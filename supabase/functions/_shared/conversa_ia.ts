@@ -15,7 +15,8 @@ import {
   type Turno,
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
-import { obedecer } from "./secretaria.ts";
+import { IMOVEIS, obedecer } from "./secretaria.ts";
+import { PESSOAL } from "./pessoal.ts";
 import { nomeDoImovel } from "./nomes.ts";
 import { conversasRecentes, ehInstagram, semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
@@ -33,7 +34,7 @@ interface Entrada {
   token: string;
   enviarSaida: Enviar;
   /** Quem escreve é o próprio corretor: a assistente trabalha para ele em vez de atender */
-  secretaria?: boolean;
+  secretaria?: "imoveis" | "pessoal" | false;
 }
 
 const FOTOS = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -90,7 +91,7 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     try {
       if (await passouDoLimite(ctx)) throw new ErroIA("Limite diário de respostas da IA atingido");
       r = e.secretaria
-        ? await obedecer({ ...ctx, conversa, mensagemId: e.mensagemId, token: e.token }, await historico(e, conversa.fluxo_estado?.secretaria?.desde))
+        ? await obedecer({ ...ctx, conversa, mensagemId: e.mensagemId, token: e.token }, await historico(e, conversa.fluxo_estado?.secretaria?.desde), e.secretaria === "pessoal" ? PESSOAL : IMOVEIS)
         : await atender(ctx, await historico(e));
     } catch (erro) {
       console.error("IA", erro);

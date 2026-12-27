@@ -49,6 +49,74 @@ async function noWhatsApp(db: SupabaseClient, l: Qualquer, agora: number) {
   await mandar(db, k, l.empresa_id, texto);
 }
 
+// ---------------------------------------------------------------------
+// Compromissos, lembretes e contas pessoais
+// ---------------------------------------------------------------------
+/** Próximo aviso depois de `depois`. Marcado em cima da hora, avisa no próprio horário. Vazio quando já passou tudo. */
+export function proximoAviso(l: { quando: string; avisos: number[] }, depois: number): string | null {
+  const fim = Date.parse(l.quando), todos = l.avisos.map((m) => fim - m * 60_000).filter((t) => t > depois).sort((a, b) => a - b);
+  const t = todos[0] ?? (fim > depois ? fim : null);
+  return t === null ? null : new Date(t).toISOString();
+}
+/** Cria a próxima repetição, uma vez só. Devolve o dia dela. */
+export async function seguir(db: SupabaseClient, l: Qualquer, zona: string, agora = Date.now()): Promise<string | null> {
+  if (!l.repetir) return null;
+  const { data: meu, error } = await db.from("pessoal_itens").update({ seguinte: true }).eq("id", l.id).eq("seguinte", false).select("id");
+  if (error) throw error;
+  if (!meu?.length) return null;
+  const hora = String(l.hora).slice(0, 5), base = l.dia_base || Number(l.data.slice(8));
+  let data = l.data as string, n = 0;
+  do {
+    n++;
+    const [a, m, d] = l.data.split("-").map(Number);
+    if (l.repetir === "diario" || l.repetir === "semanal") data = new Date(Date.UTC(a, m - 1, d + n * (l.repetir === "diario" ? 1 : 7))).toISOString().slice(0, 10);
+    else {
+      const mes = m - 1 + n * (l.repetir === "mensal" ? 1 : 12), ultimo = new Date(Date.UTC(a, mes + 1, 0)).getUTCDate();
+      data = new Date(Date.UTC(a, mes, Math.min(base, ultimo))).toISOString().slice(0, 10);
+    }
+  } while (Date.parse(instante(data, hora, zona)) <= agora && n < 4000);
+  const quando = instante(data, hora, zona);
+  const { error: erro } = await db.from("pessoal_itens").insert({
+    empresa_id: l.empresa_id, conversa_id: l.conversa_id, tipo: l.tipo, texto: l.texto, local: l.local, valor: l.valor, data, hora, duracao: l.duracao, quando,
+    avisos: l.avisos, proximo: proximoAviso({ quando, avisos: l.avisos }, agora), repetir: l.repetir, dia_base: base, seguinte: false, estado: "aberto",
+  });
+  if (erro) throw erro;
+  return data;
+}
+const NO_DIA = (iso: number, zona: string) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: zona });
+export function textoDoAviso(l: Qualquer, agora: number, zona: string): { titulo: string; texto: string } {
+  const falta = Math.round((Date.parse(l.quando) - agora) / 60_000), h = String(l.hora).slice(0, 5);
+  const dias = Math.round((Date.parse(l.data) - Date.parse(NO_DIA(agora, zona))) / 86400_000);
+  const valor = l.valor ? ` · ${Number(l.valor).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}` : "", onde = l.local ? ` · ${l.local}` : "";
+  const dia = dias <= 0 ? "hoje" : dias === 1 ? "amanhã" : `em ${dias} dias`;
+  if (l.tipo === "conta") return { titulo: `💳 Vence ${dia}`, texto: `${l.texto}${valor}` };
+  if (falta < 2) return { titulo: l.tipo === "lembrete" ? "⏰ Lembrete" : "📌 Agora", texto: `${l.texto}${onde}` };
+  const tempo = falta >= 1440 || (falta > 720 && dias > 0) ? dia.charAt(0).toUpperCase() + dia.slice(1) : falta >= 60 ? `Daqui a ${Math.round(falta / 60)} hora${Math.round(falta / 60) > 1 ? "s" : ""}` : `Daqui a ${falta} minutos`;
+  return { titulo: `${l.tipo === "lembrete" ? "⏰" : "📌"} ${tempo}`, texto: `${l.texto}, ${dia.startsWith("em ") ? "" : `${dia} `}às ${h}${onde}` };
+}
+export async function avisarPessoais(db: SupabaseClient, agora = Date.now()) {
+  const { data, error } = await db.from("pessoal_itens").select("*").eq("estado", "aberto").lt("proximo", new Date(agora + 1000).toISOString()).limit(20);
+  if (error) throw error;
+  for (const l of (data ?? []) as Qualquer[]) {
+    try {
+      const proximo = proximoAviso(l, agora + 1000);
+      // Marca primeiro: duas chamadas juntas não avisam duas vezes
+      const { data: meu } = await db.from("pessoal_itens").update({ proximo }).eq("id", l.id).eq("proximo", l.proximo).eq("estado", "aberto").select("id");
+      if (!meu?.length) continue;
+      const { data: config } = await db.from("crm_config").select("dados").eq("empresa_id", l.empresa_id).maybeSingle();
+      const zona = (config?.dados as Qualquer)?.calendarSettings?.zone || "America/Campo_Grande";
+      const a = textoDoAviso(l, agora, zona);
+      if (!proximo) await seguir(db, l, zona, agora);
+      await avisar(db, l.empresa_id, a);
+      if (!l.conversa_id) continue;
+      const { data: k } = await db.from("conversas").select("id, canal_id, contato_id, ultima_entrada_em").eq("id", l.conversa_id).maybeSingle();
+      if (k?.ultima_entrada_em && agora - Date.parse(k.ultima_entrada_em) <= JANELA) await mandar(db, k, l.empresa_id, `*${a.titulo}:* ${a.texto}`);
+    } catch (e) {
+      console.error("aviso pessoal", l.id, e);
+    }
+  }
+}
+
 /** Envia texto por uma conversa do robô e grava no histórico. Devolve o erro da Meta, se houver. */
 export async function mandar(db: SupabaseClient, conversa: Qualquer, empresa_id: string, texto: string): Promise<string | null> {
   const [{ data: canal }, { data: contato }, { data: segredo }] = await Promise.all([

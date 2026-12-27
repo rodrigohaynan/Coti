@@ -8,6 +8,7 @@ Deno.env.set("WA_GRAPH_BASE", "https://graph.teste");
 Deno.env.set("WA_ATRASO_DIGITANDO", "0.01"); // 6 s viram 60 ms
 const { tratarRequisicao } = await import("./handler.ts");
 const { avisarLembretes, instante, linkWhatsApp } = await import("../_shared/lembretes.ts");
+const { avisarPessoais, proximoAviso, seguir, textoDoAviso } = await import("../_shared/lembretes.ts");
 
 let db: BancoFalso, tokenVencido = false;
 let enviados: any[], pedidos: any[], avisos: any[], roteiro: any[], demora: number;
@@ -387,3 +388,75 @@ Deno.test({ name: "ficha completa: secretária grava endereço, mapa e dados int
   assert(visto.includes("Rua X, 41") && visto.includes("maps?q=-20.532048,-54.613135") && visto.includes("Piscina, Quintal"));
   assert(!visto.includes("Dona Ana") && !visto.includes("430000"));
 } });
+
+Deno.test({ name: "cada número com sua função: pessoal não mexe no CRM e o CRM não vê o pessoal", ...opcoes, fn: async () => {
+  await preparar();
+  Object.assign(db.linhas("ia_empresas")[0], { secretaria: ["6793131112"], secretaria_pessoal: ["6791249793"] });
+  const eu = "556791249793";
+  let r: any[] = [];
+  const guarda = (proximo: any) => (c: any) => (r.push(...resultados(c)), proximo);
+  roteiro = [
+    usa(["anotar", { tipo: "compromisso", texto: "Dentista", data: dia(2), hora: "10:00", local: "Centro" }], ["anotar", { tipo: "conta", texto: "Fatura do cartão", data: dia(5), valor: "R$ 1.250,90", repetir: "mensal" }], ["anotar", { tipo: "compromisso", texto: "Sem hora", data: dia(2) }],
+      ["mudar_lista", { lista: "compras", adicionar: ["Leite (2 caixas)", "Pão", "pao", "Café"] }]),
+    guarda(usa(["mudar_lista", { lista: "Compras", riscar: ["leite"], tirar: ["arroz"], adicionar: ["Arroz"] }], ["ver_agenda", { de: dia(0), ate: dia(10) }], ["anotar", { tipo: "compromisso", texto: "Reunião", data: dia(2), hora: "10:30" }], ["anotar", { tipo: "lembrete", texto: "x", data: dia(-1) }])),
+    guarda(texto("Anotado.")),
+  ];
+  await chega("dentista, fatura e compras", eu);
+  const nomes = pedidos[0].tools.map((t: any) => t.name);
+  assert(nomes.includes("mudar_lista") && !nomes.includes("alterar_imovel") && pedidos[0].system[0].text.includes("secretária pessoal"));
+  assert(r[0].ok && r[1].ok && r[1].valor.includes("1.25") && r[2].erro.includes("hora"));
+  igual(r[3].ficou_assim, ["Leite (2 caixas)", "Pão", "Café"]);
+  igual([r[4].ficou_assim, r[4].nao_achei], [["Pão", "Café", "Arroz"], ["arroz"]]);
+  igual(r[5].itens.length, 2);
+  assert(r[6].aviso.includes("Dentista") && r[7].erro);
+  igual(db.linhas("crm_lembretes").length, 0);
+  igual(avisos.length, 0);
+  const itens = () => db.linhas("pessoal_itens");
+  igual(itens()[0].avisos, [1440, 720, 180, 120, 60]);
+
+  // O número profissional: ferramentas do CRM; sabe que o horário está ocupado, sem o motivo
+  r = [], roteiro = [usa(["ver_agenda", { de: dia(2) }], ["marcar_visita", { cliente_id: "cl", codigo: "12", data: dia(2), hora: "10:00" }]), guarda(texto("Ocupado."))];
+  await chega("marca o Danilo", "556793131112");
+  const deles = pedidos.at(-1).tools.map((t: any) => t.name);
+  assert(deles.includes("alterar_imovel") && !deles.includes("mudar_lista"));
+  assert(r[1].aviso.includes("compromisso pessoal") && !JSON.stringify(r).includes("Dentista"));
+
+  // Avisa uma vez por antecedência
+  enviados = [], avisos = [];
+  itens()[0].proximo = new Date(Date.now() - 1000).toISOString();
+  await Promise.all([avisarPessoais(db as any), avisarPessoais(db as any)]);
+  igual([enviados.length, avisos.length], [1, 1]);
+  assert(textos()[0].includes("Dentista") && Date.parse(itens()[0].proximo) > Date.now());
+
+  // Pagar cria o mês seguinte, uma vez só
+  const conta = itens()[1];
+  r = [], roteiro = [usa(["concluir", { item_id: conta.id }]), guarda(texto("Pago."))];
+  await chega("paguei o cartão", eu);
+  assert(r[0].ok && r[0].proxima_vez);
+  igual([conta.estado, itens().length, itens()[2].estado], ["feito", 3, "aberto"]);
+  igual(await seguir(db as any, conta, "America/Campo_Grande"), null);
+  // Encerrar a repetição pergunta antes
+  r = [], roteiro = [usa(["apagar", { item_id: itens()[2].id }]), guarda(usa(["apagar", { item_id: itens()[2].id, so_este: false }])), guarda(texto("Apagado."))];
+  await chega("apaga a fatura", eu);
+  assert(r[0].aviso && r[1].ok);
+  igual(itens().map((i) => i.estado), ["aberto", "feito", "cancelado"]);
+} });
+
+Deno.test("avisos pessoais: antecedência, repetição no fim do mês e frases", async () => {
+  const z = "America/Campo_Grande", t = (s: string) => Date.parse(s);
+  const l = { quando: "2027-01-10T18:00:00.000Z", avisos: [1440, 60] };
+  igual(proximoAviso(l, t("2027-01-08T00:00:00Z")), "2027-01-09T18:00:00.000Z");
+  igual(proximoAviso(l, t("2027-01-10T17:30:00Z")), "2027-01-10T18:00:00.000Z");
+  igual(proximoAviso(l, t("2027-01-10T18:00:01Z")), null);
+  db = new BancoFalso();
+  const c = { id: "a", empresa_id: "emp", tipo: "conta", texto: "Luz", valor: 180.5, data: "2027-01-31", hora: "09:00:00", quando: "2027-01-31T13:00:00.000Z", avisos: [1440, 0], repetir: "mensal", dia_base: 31, seguinte: false, estado: "aberto" };
+  db.linhas("pessoal_itens").push(c);
+  igual(await seguir(db as any, c, z, t("2027-01-31T13:00:00Z")), "2027-02-28");
+  igual(await seguir(db as any, db.linhas("pessoal_itens")[1], z, t("2027-02-28T13:00:00Z")), "2027-03-31");
+  igual(textoDoAviso(c, t("2027-01-30T13:00:00Z"), z).titulo, "💳 Vence amanhã");
+  assert(textoDoAviso(c, t("2027-01-31T13:00:00Z"), z).texto.includes("180,50"));
+  const d = { tipo: "compromisso", texto: "Dentista", local: "Centro", data: "2027-01-10", hora: "14:00", quando: "2027-01-10T18:00:00.000Z" };
+  igual(textoDoAviso(d, t("2027-01-10T15:00:00Z"), z), { titulo: "📌 Daqui a 3 horas", texto: "Dentista, hoje às 14:00 · Centro" });
+  igual(textoDoAviso(d, t("2027-01-09T18:00:00Z"), z).titulo, "📌 Amanhã");
+  igual(textoDoAviso(d, t("2027-01-10T06:00:00Z"), z).titulo, "📌 Daqui a 12 horas");
+});

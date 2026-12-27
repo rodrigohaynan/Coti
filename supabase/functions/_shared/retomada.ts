@@ -9,7 +9,8 @@ import {
 import { avisar } from "./avisos.ts";
 import { ehInstagram, semCartoes } from "./instagram.ts";
 import { instante, mandar } from "./lembretes.ts";
-import { ehChefe } from "./secretaria.ts";
+import { ehChefe, obedecer } from "./secretaria.ts";
+import { PESSOAL } from "./pessoal.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -174,4 +175,11 @@ export async function ensaiar(db: SupabaseClient, conversaId: string) {
   const c: Contexto = { db, empresa: k.empresas, contato, conversaId: k.id };
   const quando = horaDeRetomar(k.ultima_entrada_em, (await lerAgenda(c)).agenda.zone);
   return { ...(await escrever(c)), quando: quando && new Date(quando).toISOString() };
+}
+
+/** Conversa de teste com a secretária pessoal: não manda mensagem, mas grava o que for pedido. */
+export async function ensaiarPessoal(db: SupabaseClient, empresaId: string, mensagens: { de: string; texto: string }[]) {
+  const { data: empresa } = await db.from("empresas").select("id, nome, config").eq("id", empresaId).single();
+  const c = { db, empresa: empresa as Qualquer, conversa: { id: null, fluxo_estado: {} }, mensagemId: "ensaio", token: "" };
+  return await obedecer(c, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })), PESSOAL);
 }

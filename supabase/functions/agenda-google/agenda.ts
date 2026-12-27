@@ -106,24 +106,37 @@ export function eventoLembrete(l: Qualquer, cliente: Qualquer, _imovel: Qualquer
     end: { dateTime: fim(l.data, l.hora, 15), timeZone: zona },
   };
 }
+export function eventoPessoal(l: Qualquer, _cliente: Qualquer, _imovel: Qualquer, zona: string) {
+  return {
+    status: "confirmed",
+    summary: `${({ conta: "💳", compromisso: "📌" } as Record<string, string>)[l.tipo] ?? "⏰"} ${l.texto.slice(0, 200)}`,
+    location: l.local ?? "",
+    description: [l.valor && `Valor: ${Number(l.valor).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`, l.estado === "feito" && (l.tipo === "conta" ? "Pago" : "Concluído"), "Para mudar ou apagar, fale com a secretária pessoal."].filter(Boolean).join("\n"),
+    start: { dateTime: `${l.data}T${l.hora.slice(0, 5)}:00`, timeZone: zona },
+    end: { dateTime: fim(l.data, l.hora, l.duracao), timeZone: zona },
+  };
+}
 // O id da visita serve de id do evento: repetir o envio nunca duplica
 const idDo = (visita: string) => visita.replace(/-/g, "");
 
 export async function sincronizar(db: SupabaseClient, conta: Qualquer) {
   const empresa_id = conta.empresa_id, cal = conta.calendario;
   const ontem = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-  const [visitas, lembretes, enviados, config, empresa] = await Promise.all([
+  const [visitas, lembretes, pessoais, enviados, config, empresa] = await Promise.all([
     db.from("crm_visitas").select("id, data, hora, duracao, status, cliente_id, imovel_id").eq("empresa_id", empresa_id).limit(5000),
     db.from("crm_lembretes").select("id, texto, mensagem, data, hora, cancelado, cliente_id").eq("empresa_id", empresa_id).limit(5000),
+    db.from("pessoal_itens").select("id, tipo, texto, local, valor, data, hora, duracao, estado").eq("empresa_id", empresa_id).limit(5000),
     db.from("agenda_google_eventos").select("visita_id, enviado").eq("empresa_id", empresa_id).limit(5000),
     db.from("crm_config").select("dados").eq("empresa_id", empresa_id).maybeSingle(),
     db.from("empresas").select("config").eq("id", empresa_id).maybeSingle(),
   ]);
   // Leitura com falha não pode parecer "não há visitas" e apagar tudo do Google
-  if (visitas.error || lembretes.error || enviados.error) throw visitas.error ?? lembretes.error ?? enviados.error;
+  const falhou = visitas.error ?? lembretes.error ?? pessoais.error ?? enviados.error;
+  if (falhou) throw falhou;
   const todas = new Map([
     ...((visitas.data ?? []) as Qualquer[]),
     ...((lembretes.data ?? []) as Qualquer[]).map((l) => ({ ...l, lembrete: true, duracao: 15, status: l.cancelado ? "Cancelada" : "Confirmada" })),
+    ...((pessoais.data ?? []) as Qualquer[]).map((l) => ({ ...l, pessoal: true, duracao: l.tipo === "compromisso" ? l.duracao : 15, status: l.estado === "cancelado" ? "Cancelada" : "Confirmada" })),
   ].map((v) => [v.id, v]));
   const antes = new Map(((enviados.data ?? []) as Qualquer[]).map((e) => [e.visita_id, e.enviado]));
 
@@ -145,7 +158,7 @@ export async function sincronizar(db: SupabaseClient, conta: Qualquer) {
   const de = (lista: Qualquer, id: string) => ((lista.data ?? []) as Qualquer[]).find((x) => x.id === id);
   const zona = (config.data?.dados as Qualquer)?.calendarSettings?.zone || "America/Campo_Grande";
   for (const v of valem) {
-    const corpo = (v.lembrete ? eventoLembrete : evento)(v, de(clientes, v.cliente_id), de(imoveis, v.imovel_id), zona, (empresa.data?.config as Qualquer)?.site);
+    const corpo = (v.pessoal ? eventoPessoal : v.lembrete ? eventoLembrete : evento)(v, de(clientes, v.cliente_id), de(imoveis, v.imovel_id), zona, (empresa.data?.config as Qualquer)?.site);
     const enviado = JSON.stringify(corpo);
     if (antes.get(v.id) === enviado) continue;
     const mudar = () => google(cal, `/${idDo(v.id)}`, "PATCH", corpo);

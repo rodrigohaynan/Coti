@@ -105,7 +105,9 @@ export async function lerAgenda(c: Contexto) {
   const agenda: Agenda = { ...AGENDA_PADRAO, ...((data?.dados as Qualquer)?.calendarSettings ?? {}) };
   const { data: visitas, error } = await c.db.from("crm_visitas")
     .select("id, data, hora, duracao, status, cliente_id, imovel_id").eq("empresa_id", c.empresa.id);
-  return { agenda, visitas: (visitas ?? []) as Qualquer[], semAgenda: !!error };
+  // Compromisso pessoal ocupa o horário, mas quem atende cliente só fica sabendo que está ocupado
+  const { data: pessoais } = await c.db.from("pessoal_itens").select("data, hora, duracao").eq("empresa_id", c.empresa.id).eq("tipo", "compromisso").eq("estado", "aberto");
+  return { agenda, visitas: (visitas ?? []) as Qualquer[], pessoais: (pessoais ?? []) as Qualquer[], semAgenda: !!error };
 }
 
 // ---------------------------------------------------------------------
@@ -425,7 +427,7 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
       return { ok: true, enviado: entregue.fotos ? repetido ? "mais fotos, diferentes das anteriores" : "fotos e ficha" : "só a ficha: este imóvel não tem fotos", fotos: entregue.fotos, fotos_que_ainda_nao_foram: restantes.length - fotos.length };
     }
     case "consultar_agenda": {
-      const { agenda, visitas, semAgenda } = await lerAgenda(c);
+      const { agenda, visitas, pessoais, semAgenda } = await lerAgenda(c);
       if (semAgenda) return { erro: "Agenda indisponível. Chame o corretor." };
       const hoje = agora(agenda.zone);
       r.acoes.push("Consultou a agenda");
@@ -433,16 +435,16 @@ export async function executar(c: Contexto, r: Resposta, nome: string, bruto: Qu
       const inicio = /^\d{4}-\d{2}-\d{2}$/.test(e.data ?? "") && e.data >= hoje.dia ? e.data : hoje.dia;
       for (let n = 0; n < 21 && dias.length < (e.data ? 3 : 5); n++) {
         const dia = somarDias(inicio, n);
-        const livres = horariosLivres(agenda, visitas, dia, hoje);
+        const livres = horariosLivres(agenda, [...visitas, ...pessoais], dia, hoje);
         if (livres.length || (e.data && n === 0)) dias.push({ data: dia, dia: porExtenso(dia), livres });
       }
       return { dias };
     }
     case "agendar_visita": {
-      const { agenda, visitas, semAgenda } = await lerAgenda(c);
+      const { agenda, visitas, pessoais, semAgenda } = await lerAgenda(c);
       if (semAgenda) return { erro: "Agenda indisponível. Chame o corretor." };
       const livres = /^\d{4}-\d{2}-\d{2}$/.test(e.data ?? "")
-        ? horariosLivres(agenda, visitas, e.data, agora(agenda.zone))
+        ? horariosLivres(agenda, [...visitas, ...pessoais], e.data, agora(agenda.zone))
         : [];
       if (!livres.includes(e.hora)) return { erro: "Horário indisponível.", livres_neste_dia: livres };
       const i = e.codigo && (await catalogo(c)).find((x) => normalizar(x.codigo) === normalizar(String(e.codigo)));
