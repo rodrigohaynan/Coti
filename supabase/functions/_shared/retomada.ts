@@ -12,6 +12,7 @@ import { instante, mandar } from "./lembretes.ts";
 import { pessoaDe } from "./pessoas.ts";
 import { obedecer } from "./secretaria.ts";
 import { PESSOAL } from "./pessoal.ts";
+import { atendenteDe } from "./segmentos.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -167,6 +168,12 @@ export async function ensaiarAtendimento(db: SupabaseClient, empresaId: string, 
   const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle() as { data: Qualquer };
   const contato = { id: "00000000-0000-0000-0000-000000000000", nome: "Leandro Teste", wa_id: "ig:0" };
   const r = await atender({ db, empresa, contato, conversaId, simular: true }, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })));
+  return { textos: r.textos, acoes: r.acoes, transferir: r.transferir };
+}
+/** Ensaia uma empresa que não existe, para conferir a assistente de cada segmento. Não grava nem envia. */
+export async function ensaiarSegmento(db: SupabaseClient, ficticia: { segmento: string; nome: string; ia: Qualquer }, mensagens: { de: string; texto: string }[]) {
+  const empresa = { id: "00000000-0000-0000-0000-000000000000", nome: ficticia.nome, segmento: ficticia.segmento, config: { ia: ficticia.ia } };
+  const r = await atender({ db, empresa, simular: true }, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })), atendenteDe(ficticia.segmento));
   return { textos: r.textos, acoes: r.acoes, transferir: r.transferir };
 }
 /** Mostra o que seria escrito, sem enviar nem anotar. */
