@@ -54,7 +54,7 @@ const FRASES = {
 };
 const formatarChave = (f) => `(${f.slice(0, 2)}) 9${f.slice(2, 6)}-${f.slice(6)}`;
 
-export function criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segmento, papel, ehAdmin, abrirConversaDoContato }) {
+export function criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segmento, papel, ehAdmin, abrirConversaDoContato, formatarFone }) {
   const f = () => FRASES[segmento()] ?? FRASES.geral;
   let secao = "geral", dados = null, empresaLida = null;
 
@@ -76,7 +76,7 @@ export function criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segme
     }, rotulo);
   const campo = (rotulo, entrada, dica) => el("div", { class: "campo" }, el("label", {}, rotulo), entrada, dica && el("span", { class: "dica" }, dica));
   const chave = (rotulo, ligada, mudar) =>
-    el("label", { class: "chave" }, el("input", { type: "checkbox", role: "switch", checked: ligada, disabled: !ehAdmin(), onchange: (e) => mudar(e.target.checked, e.target) }), el("span", {}, rotulo));
+    el("label", { class: "chave" }, el("input", { type: "checkbox", role: "switch", "aria-label": rotulo ? null : "Ligar ou desligar", checked: ligada, disabled: !ehAdmin(), onchange: (e) => mudar(e.target.checked, e.target) }), rotulo ? el("span", {}, rotulo) : null);
 
   // -------------------------------------------------------------------
   async function pagina(cont) {
@@ -133,7 +133,7 @@ export function criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segme
     corpo.append(...[
       el("div", { class: "cartao painel-assistente" },
         el("div", { class: "avatar" }, nome[0].toUpperCase()),
-        el("div", { class: "cresce" }, el("h3", {}, nome), el("p", { class: "muted" }, ligada ? canal ? `Atendendo no ${canal.numero_exibicao ?? "WhatsApp"}` : "Pronta, esperando um número" : "Desligada: o roteiro de botões atende")),
+        el("div", { class: "cresce" }, el("h3", {}, nome), el("p", { class: "muted" }, ligada ? canal ? `Atendendo no ${formatarFone(String(canal.numero_exibicao ?? "").replace(/\D/g, "")) || "WhatsApp"}` : "Pronta, esperando um número" : "Desligada: o roteiro de botões atende")),
         chave("", ligada, async (v, alvo) => {
           try { await salvar({ ativo: v }); avisar(v ? `${nome} está atendendo` : `${nome} foi desligada`); desenhar(); } catch (e) { alvo.checked = !v; avisar(e.message, true); }
         })),
