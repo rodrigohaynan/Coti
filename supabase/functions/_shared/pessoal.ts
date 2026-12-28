@@ -8,6 +8,7 @@ import { ehData, hora, type Oficio, quando, type Trabalho } from "./secretaria.t
 import { instante, proximoAviso, seguir } from "./lembretes.ts";
 import { formatarValor } from "./imoveis.ts";
 import { normalizar } from "./motor.ts";
+import { mandarLista } from "./marcar.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -35,6 +36,11 @@ const FERRAMENTAS = [
   { name: "apagar", description: "Apaga um item.", input_schema: objeto({ item_id: texto("id do item"), so_este: { type: "boolean", description: "Em item que repete: true apaga só esta vez, false encerra a repetição" } }, ["item_id"]) },
   { name: "ver_listas", description: "Itens de uma lista, ou o nome de todas.", input_schema: objeto({ lista: texto("Nome da lista. Exemplo: Compras") }) },
   {
+    name: "enviar_lista_de_marcar",
+    description: "Manda a lista no WhatsApp com caixas para marcar. Ele marca o que já foi, você risca sozinha e devolve a lista atualizada. Use quando ele pedir a lista para marcar, ticar, riscar, em enquete ou múltipla escolha, ou disser que está no mercado.",
+    input_schema: objeto({ lista: texto("Nome da lista") }, ["lista"]),
+  },
+  {
     name: "mudar_lista",
     description: "Põe, risca ou tira itens de uma lista. A lista nasce no primeiro item. Serve também para anotações soltas (lista Anotações).",
     input_schema: objeto({
@@ -57,6 +63,7 @@ function instrucoes(c: Trabalho): string {
 - Sem apresentação e sem o nome dele no começo. Sem títulos nem tabelas. Negrito é *assim*. Listas com um item por linha.
 - Faça direto, sem pedir confirmação, e diga o que ficou feito, com data por extenso e hora. Só pergunte o que for essencial e não der para deduzir.
 - Várias ordens na mesma mensagem: cumpra todas.
+- Pediu a lista como enquete, múltipla escolha ou para ir marcando: use enviar_lista_de_marcar e depois diga só uma frase curta. Nunca diga que não consegue fazer enquete. Para só consultar a lista, responda em texto.
 - Os áudios chegam transcritos, com 🎤, e podem ter palavra errada.
 - Nunca diga que fez algo sem a ferramenta ter respondido ok nesta mensagem. Se ela der erro, conte.
 
@@ -185,6 +192,15 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       const itens = await itensDeLista(c), qual = normalizar(String(e.lista ?? ""));
       if (!qual) return { listas: [...new Set(itens.map((i) => i.lista))].map((n) => ({ lista: n, itens: itens.filter((i) => i.lista === n).length })) };
       return { lista: e.lista, itens: itens.filter((i) => normalizar(i.lista) === qual).map((i) => i.item) };
+    }
+    case "enviar_lista_de_marcar": {
+      const itens = await itensDeLista(c), nomes = [...new Set(itens.map((i) => i.lista as string))], qual = normalizar(String(e.lista ?? ""));
+      const lista = nomes.find((n) => normalizar(n) === qual) ?? (nomes.length === 1 ? nomes[0] : null);
+      if (!lista) return { erro: nomes.length ? `Não achei essa lista. As que existem: ${nomes.join(", ")}.` : "Não há itens em nenhuma lista." };
+      if (!c.enviarPronta || !c.contato || !c.conversa?.canal_id) return { ok: true, teste: "Simulação: a lista de marcar seria enviada." };
+      const foi = await mandarLista(c.db, { para: c.contato.wa_id, canalId: c.conversa.canal_id, token: c.token, enviar: c.enviarPronta, lista, itens: itens.filter((i) => i.lista === lista) as Qualquer });
+      if (!foi) return { erro: "O WhatsApp não aceitou a lista de marcar. Mande os itens em texto." };
+      return { ok: true, enviada: foi === "marcar" ? "Já chegou para ele, com caixas de marcar. Ele marca vários e toca em Salvar." : "Já chegou para ele. Ele toca em Riscar um item, um por vez.", proximo: "Não repita os itens. Diga uma frase curta." };
     }
     case "mudar_lista": {
       const pedida = String(e.lista ?? "").trim().slice(0, 60), todos = await itensDeLista(c);

@@ -30,6 +30,8 @@ export interface Contexto {
   contato?: { id: string; nome: string | null; wa_id: string };
   conversaId?: string;
   simular?: boolean; // teste no CRM: consulta de verdade, mas não grava nem envia
+  /** Manda uma mensagem pronta (lista, formulário) nesta conversa. false = a Meta recusou. */
+  enviarPronta?: (payload: Record<string, unknown>, texto: string, tipo: string) => Promise<boolean>;
   enviarImovel?: (imovel: Imovel, fotos: string[], ficha: string) => Promise<{ fotos: number; ficha: boolean }>;
 }
 export interface Resposta {

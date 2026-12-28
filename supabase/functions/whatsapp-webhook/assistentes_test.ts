@@ -28,6 +28,7 @@ const dia = (n: number) => {
   return d.toLocaleDateString("sv-SE", { timeZone: "America/Campo_Grande" });
 };
 
+let fluxosMeta = async (_u: string, init: any): Promise<Response> => Response.json(init?.method === "POST" ? { id: "F1", success: true, validation_errors: [] } : { data: [] });
 let chamadas: any[] = [];
 let sistema = async (init: any): Promise<Response> => (chamadas.push(init), Response.json({}));
 let n = 0;
@@ -43,6 +44,7 @@ const falsoFetch = async (url: any, init?: any) => {
     return saida instanceof Response ? saida : Response.json(saida);
   }
   if (url.startsWith("https://sistema.teste.com.br/")) return await sistema(init);
+  if (url.includes("/flows")) return await fluxosMeta(url, init);
   if (url.includes("nominatim")) return Response.json([{ lat: "-20.5320476", lon: "-54.6131346", display_name: "Rua X, Tiradentes" }]);
   if (url.includes("groq.com")) return Response.json({ text: "quero marcar uma visita" });
   if (url.startsWith("https://fcm.googleapis.com/")) {
@@ -307,3 +309,47 @@ Deno.test("conector: endereço e ferramentas", () => {
   igual(lerFerramentas("x"), []);
   igual(lerFerramentas([{ nome: "ver_pedido", descricao: "Mostra o pedido do cliente." }])[0].grava, true); // na dúvida, conta como gravação
 });
+
+Deno.test({ name: "lista de marcar: formulário, risca vários, devolve o que falta; sem formulário, toca um por vez", ...opcoes, fn: async () => {
+  await escritorio("imobiliario");
+  Object.assign(db.linhas("canais_whatsapp")[0], { waba_id: "W1" });
+  for (const [k, item] of ["Sabão em pó", "Amaciante", "Resistência para o chuveiro elétrico 220 volts", "Fio paralelo"].entries()) db.linhas("pessoal_listas").push({ id: `li${k}`, empresa_id: "emp", fone: "6791249793", lista: "Compras", item, feito_em: null, criado_em: `2026-01-0${k + 1}` });
+  db.linhas("pessoal_listas").push({ id: "alheio", empresa_id: "emp", fone: "6700000000", lista: "Compras", item: "De outra pessoa", feito_em: null, criado_em: "2026-01-01" });
+  const pedir = () => (roteiro = [usa(["enviar_lista_de_marcar", { lista: "compras" }]), texto("Mandei para você marcar.")], chega("traz a lista em enquete", OUTRA));
+  await pedir();
+  const f = enviados[0].interactive;
+  igual([f.type, f.action.parameters.flow_id, f.action.parameters.flow_action_payload.data.itens.length], ["flow", "F1", 4]);
+  assert(f.action.parameters.flow_action_payload.data.itens.every((i: any) => i.title.length <= 30) && f.action.parameters.flow_action_payload.data.itens[2].description.includes("220"));
+  igual(db.linhas("canais_whatsapp")[0].fluxo_lista, { id: "F1" });
+
+  const responder = (ids: string[], token = f.action.parameters.flow_token) =>
+    chega({ type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { name: "flow", body: "Sent", response_json: JSON.stringify({ flow_token: token, marcados: ids }) } } }, OUTRA);
+  enviados = [], pedidos = [];
+  await responder(["li0", "li2", "alheio"]);
+  igual(pedidos.length, 0); // sem IA
+  igual(db.linhas("pessoal_listas").map((i) => !!i.feito_em), [true, false, true, false, false]);
+  assert(enviados.length === 1 && enviados[0].interactive.body.text.includes("Faltam 2") && !enviados[0].interactive.body.text.includes("outra pessoa"));
+  assert(db.linhas("mensagens").some((m) => m.texto === "☑️ Sabão em pó, Resistência para o chuveiro elétrico 220 volts"));
+  enviados = [];
+  await responder(["li1", "li3"]);
+  assert(enviados[0].text.body.includes("está completa"));
+
+  // A Meta recusou o formulário: lista de tocar, e não insiste a cada pedido
+  for (const i of db.linhas("pessoal_listas")) i.feito_em = null;
+  db.linhas("canais_whatsapp")[0].fluxo_lista = null;
+  let tentativas = 0;
+  fluxosMeta = async () => (tentativas++, Response.json({ error: { message: "sem permissão", code: 10 } }, { status: 400 }));
+  enviados = [];
+  await pedir();
+  igual(enviados[0].interactive.type, "list");
+  await pedir();
+  igual(tentativas, 1);
+  enviados = [];
+  await chega({ type: "interactive", interactive: { type: "list_reply", list_reply: { id: "riscar:li1", title: "Amaciante" } } }, OUTRA);
+  assert(db.linhas("pessoal_listas")[1].feito_em && enviados[0].interactive.action.sections[0].rows.length === 3);
+
+  // Quem não é da casa não risca nada
+  roteiro = [texto("Oi!")];
+  await chega({ type: "interactive", interactive: { type: "list_reply", list_reply: { id: "riscar:li0", title: "x" } } }, CLIENTE);
+  assert(!db.linhas("pessoal_listas")[0].feito_em);
+} });

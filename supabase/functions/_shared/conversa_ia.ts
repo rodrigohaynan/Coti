@@ -68,6 +68,7 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     empresa: e.empresa,
     contato: { id: e.contato.id, nome: e.contato.nome, wa_id: ev.wa_id },
     conversaId: conversa.id,
+    enviarPronta: (payload, texto, tipo) => e.enviarSaida(payload, texto, tipo),
     enviarImovel: async (imovel, fotos, ficha) => {
       const soTexto = () => e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha }), ficha, "texto");
       if (!fotos.length) return { fotos: 0, ficha: await soTexto() };

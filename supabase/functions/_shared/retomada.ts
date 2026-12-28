@@ -9,7 +9,9 @@ import {
 import { avisar } from "./avisos.ts";
 import { ehInstagram, semCartoes } from "./instagram.ts";
 import { instante, mandar } from "./lembretes.ts";
+import { mandarLista } from "./marcar.ts";
 import { pessoaDe } from "./pessoas.ts";
+import { enviar } from "./whatsapp.ts";
 import { obedecer } from "./secretaria.ts";
 import { PESSOAL } from "./pessoal.ts";
 import { atendenteDe } from "./segmentos.ts";
@@ -169,6 +171,28 @@ export async function ensaiarAtendimento(db: SupabaseClient, empresaId: string, 
   const contato = { id: "00000000-0000-0000-0000-000000000000", nome: "Leandro Teste", wa_id: "ig:0" };
   const r = await atender({ db, empresa, contato, conversaId, simular: true }, mensagens.map((m) => ({ role: m.de === "robo" ? "assistant" : "user", content: [{ type: "text", text: m.texto }] })));
   return { textos: r.textos, acoes: r.acoes, transferir: r.transferir };
+}
+/** Manda de verdade a lista de marcar a quem comanda a assistente, na conversa pessoal dela. */
+export async function mandarListaPessoal(db: SupabaseClient, conversaId: string, lista: string) {
+  const { data: k } = await db.from("conversas").select("id, empresa_id, canal_id, contato_id").eq("id", conversaId).maybeSingle() as { data: Qualquer };
+  const { data: contato } = k ? await db.from("contatos").select("wa_id").eq("id", k.contato_id).maybeSingle() : { data: null };
+  const pessoa = contato ? await pessoaDe(db, k.empresa_id, contato.wa_id) : null;
+  if (pessoa?.funcao !== "pessoal") return { erro: "Essa conversa não é de uma secretária pessoal." };
+  const { data: canal } = await db.from("canais_whatsapp").select("phone_number_id").eq("id", k.canal_id).single();
+  const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", k.canal_id).single();
+  const { data: itens } = await db.from("pessoal_listas").select("id, item").eq("empresa_id", k.empresa_id).eq("fone", pessoa.fone).eq("lista", lista).is("feito_em", null).order("criado_em", { ascending: true });
+  if (!itens?.length) return { erro: "Lista vazia." };
+  const erros: string[] = [];
+  const foi = await mandarLista(db, {
+    para: contato!.wa_id, canalId: k.canal_id, token: segredo!.access_token, lista, itens: itens as Qualquer,
+    enviar: async (payload, texto, tipo) => {
+      let wamid: string | null = null, erro: string | null = null;
+      try { wamid = await enviar(canal!.phone_number_id, segredo!.access_token, payload); } catch (e) { erro = String((e as Error)?.message ?? e); erros.push(erro); }
+      await db.from("mensagens").insert({ empresa_id: k.empresa_id, conversa_id: k.id, direcao: "saida", autor: "bot", tipo, texto, conteudo: payload, wa_message_id: wamid, status: erro ? "falhou" : "enviada", erro });
+      return !erro;
+    },
+  });
+  return { foi, erros };
 }
 /** Ensaia uma empresa que não existe, para conferir a assistente de cada segmento. Não grava nem envia. */
 export async function ensaiarSegmento(db: SupabaseClient, ficticia: { segmento: string; nome: string; ia: Qualquer }, mensagens: { de: string; texto: string }[]) {

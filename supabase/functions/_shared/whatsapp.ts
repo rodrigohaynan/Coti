@@ -86,7 +86,7 @@ export function extrairEventos(corpo: Qualquer): EventoWhatsApp[] {
             ev.texto = m.text?.body;
             break;
           case "interactive": {
-            const r = m.interactive?.button_reply ?? m.interactive?.list_reply;
+            const r = m.interactive?.button_reply ?? m.interactive?.list_reply ?? (m.interactive?.nfm_reply ? { title: "[respondeu ao formulário]" } : null);
             ev.texto = r?.title;
             ev.id_opcao = r?.id;
             break;
@@ -287,6 +287,20 @@ export async function enviar(phoneNumberId: string, token: string, payload: Reco
     if (!(e instanceof ErroWhatsApp) || e.codigo !== 131030 || !alt) throw e;
     return await mandar({ ...payload, to: alt });
   }
+}
+
+/** Cria e publica um formulário (Flow) na conta do WhatsApp. Se o nome já existir publicado, usa o que está lá. */
+export async function criarFluxo(wabaId: string, token: string, nome: string, definicao: unknown): Promise<string> {
+  const { data } = await graph(`${wabaId}/flows?fields=id,name,status&limit=100`, token);
+  const pronto = ((data ?? []) as Qualquer[]).find((f) => f.name === nome && f.status === "PUBLISHED");
+  if (pronto) return pronto.id;
+  const rascunho = ((data ?? []) as Qualquer[]).some((f) => f.name === nome);
+  const r = await graph(`${wabaId}/flows`, token, {
+    method: "POST",
+    body: JSON.stringify({ name: rascunho ? `${nome}_${Date.now()}` : nome, categories: ["OTHER"], flow_json: JSON.stringify(definicao), publish: true }),
+  });
+  if (r?.validation_errors?.length) throw new ErroWhatsApp(`Formulário recusado: ${JSON.stringify(r.validation_errors).slice(0, 400)}`);
+  return String(r.id);
 }
 
 /** Marca como lida e, se pedido, mostra "digitando…" (some ao enviar ou após 25s). */

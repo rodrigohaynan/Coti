@@ -24,6 +24,7 @@ import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
 import { fichaDoContato, iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
+import { marcadosEm, riscarMarcados } from "../_shared/marcar.ts";
 import { pessoaDe } from "../_shared/pessoas.ts";
 import { ehInstagram } from "../_shared/instagram.ts";
 
@@ -178,7 +179,7 @@ export async function respostaPendente(db: SupabaseClient, conversa: Qualquer, e
         formato: m.tipo,
         texto: m.texto ?? undefined,
         midia_id: m.conteudo?.midia_id,
-        bruto: {},
+        bruto: m.conteudo ?? {},
       },
     });
 }
@@ -270,6 +271,16 @@ export async function atenderConversa(
       .eq("id", conversa.id);
     return !erro;
   };
+
+  // Marcou itens na lista dele: risca na hora, sem gastar IA
+  const marcados = secretaria && secretaria.funcao === "pessoal" ? marcadosEm(ev.bruto) : null;
+  if (secretaria && marcados) {
+    await riscarMarcados(db, {
+      empresaId: canal.empresa_id, fone: secretaria.fone, mensagemId, ids: marcados, para: ev.wa_id, canalId: canal.id, token, enviar: enviarSaida,
+      dizer: (t) => enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: t }), t, "texto"),
+    });
+    return;
+  }
 
   // 5) Atendente com IA. Sem chave, desligada ou com falha, segue o roteiro fixo.
   if (comIA) {

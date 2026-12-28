@@ -1,13 +1,14 @@
 // Chamada a cada 10 minutos pelo agendador do banco (pg_cron). Retoma conversas antes de fechar a janela de 24 horas.
 // Deploy sem verificação de JWT: a chave do agendador é conferida aqui.
 import { clienteAdmin } from "../_shared/supabase.ts";
-import { ensaiar, ensaiarAtendimento, ensaiarPessoal, ensaiarSegmento, retomarTudo } from "../_shared/retomada.ts";
+import { ensaiar, ensaiarAtendimento, ensaiarPessoal, ensaiarSegmento, mandarListaPessoal, retomarTudo } from "../_shared/retomada.ts";
 
 Deno.serve(async (req) => {
   const db = clienteAdmin();
   const { data } = await db.from("instagram_agendador").select("chave").maybeSingle();
   if (!data?.chave || req.headers.get("x-chave") !== data.chave) return new Response("não autorizado", { status: 401 });
-  const { ensaio, ficticia, empresa, mensagens, conversa, pessoal } = await req.json().catch(() => ({}));
+  const { ensaio, lista, ficticia, empresa, mensagens, conversa, pessoal } = await req.json().catch(() => ({}));
+  if (lista && conversa) return Response.json(await mandarListaPessoal(db, String(conversa), String(lista)));
   if (ficticia && Array.isArray(mensagens)) return Response.json(await ensaiarSegmento(db, ficticia, mensagens));
   if (empresa && pessoal && Array.isArray(mensagens)) return Response.json(await ensaiarPessoal(db, String(empresa), mensagens));
   if (empresa && Array.isArray(mensagens)) return Response.json(await ensaiarAtendimento(db, String(empresa), mensagens, conversa));
