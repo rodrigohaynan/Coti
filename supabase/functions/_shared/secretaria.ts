@@ -1,11 +1,10 @@
 // =====================================================================
 // Assistente como secretária do corretor, pelo WhatsApp dele.
-// Só obedece aos telefones de ia_empresas.secretaria. O remetente vem
+// Só obedece aos telefones cadastrados em assistente_pessoas. O remetente vem
 // da Meta, em mensagem assinada: ninguém consegue se passar por ele.
 // O que publica, muda anúncio ou cancela visita fica pendente e só
 // acontece depois de outra mensagem dele confirmando.
 // =====================================================================
-import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import {
   type Agenda, agora, arrumarTurnos, baloes, chaveFone, type Contexto, conversar, emReais, ErroIA, ETAPAS, horariosLivres, juntarExtra, lerAgenda,
   MEMORIA, minutos, objeto, outrosDados, porExtenso, type Resposta, semNulos, somarDias, texto, type Turno,
@@ -14,6 +13,8 @@ import { formatarValor, paginaDoImovel } from "./imoveis.ts";
 import { instante, JANELA, linkWhatsApp, mandar } from "./lembretes.ts";
 import { DETALHES, internosDe, INTERNOS, juntarCampos, juntarCaracteristicas, lerCampos, localizar, paraCliente } from "./detalhes.ts";
 import { normalizar } from "./motor.ts";
+import { doSistema, ehDoSistema } from "./conector.ts";
+import type { Pessoa } from "./pessoas.ts";
 import { baixarMidia } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -22,6 +23,7 @@ export interface Trabalho extends Contexto {
   conversa: Qualquer;
   mensagemId: string;
   token: string;
+  pessoa?: Pessoa | null;
 }
 
 /** Uma função da secretária: o que ela sabe e o que pode fazer. */
@@ -30,15 +32,7 @@ export interface Oficio {
   situacao: (c: Trabalho) => Promise<string>;
   ferramentas: Qualquer[];
   executar: (c: Trabalho, r: Resposta, nome: string, dados: Qualquer) => Promise<Qualquer>;
-}
-
-/** O telefone decide a função: um cuida de imóveis e CRM, o outro da vida pessoal. */
-export async function ehChefe(db: SupabaseClient, empresaId: string, waId: string): Promise<"imoveis" | "pessoal" | false> {
-  const fone = chaveFone(waId);
-  if (!fone || !waId.startsWith("55")) return false;
-  const { data } = await db.from("ia_empresas").select("secretaria, secretaria_pessoal").eq("empresa_id", empresaId).maybeSingle();
-  if (((data?.secretaria_pessoal ?? []) as string[]).includes(fone)) return "pessoal";
-  return ((data?.secretaria ?? []) as string[]).includes(fone) && "imoveis";
+  sistema?: boolean; // pode usar o sistema da empresa
 }
 
 const TIPOS = ["Casa", "Apartamento", "Sobrado", "Terreno", "Comercial", "Kitnet", "Rural"];
@@ -62,7 +56,7 @@ const camposImovel = {
   caracteristicas: { type: "array", items: { type: "string" }, description: "Itens como Quintal, Churrasqueira, Piscina, Energia solar. São somados aos que já existem" },
   descricao: texto("Texto do anúncio para o cliente, com o que ele contou. Sem preço, sem dado do proprietário e sem inventar"),
 };
-const FERRAMENTAS = [
+export const FERRAMENTAS = [
   {
     name: "ver_agenda",
     description: "Visitas, lembretes, dias bloqueados e horários livres de um período.",
@@ -148,7 +142,7 @@ const FERRAMENTAS = [
 ];
 
 function instrucoes(c: Trabalho): string {
-  const ia = c.empresa.config?.ia ?? {}, corretor = ia.corretor || "Rodrigo Amaral", primeiro = corretor.split(" ")[0];
+  const ia = c.empresa.config?.ia ?? {}, corretor = ia.corretor || c.pessoa?.nome || c.empresa.nome, primeiro = corretor.split(" ")[0];
   return `Você é ${ia.nome || "LIA"}, secretária do corretor de imóveis ${corretor}. Quem escreve nesta conversa é o próprio ${primeiro}, pelo WhatsApp dele. Você cuida da agenda, dos clientes e do cadastro de imóveis no CRM.
 
 # Como responder
@@ -324,11 +318,12 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
         if (pessoal) return { aviso: `Ele tem um compromisso pessoal ${quando(pessoal)}. Pergunte se marca mesmo assim ou em outro horário.` };
       }
       const imovel_id = imovel?.id ?? antiga?.imovel_id ?? null;
-      const linha = { data, hora: h, duracao, imovel_id, status: imovel_id ? "Confirmada" : "A confirmar", cliente_id: cliente.id };
+      const semImovel = !!c.empresa.segmento && c.empresa.segmento !== "imobiliario"; // consulta ou visita comercial
+      const linha = { data, hora: h, duracao, imovel_id, status: imovel_id || semImovel ? "Confirmada" : "A confirmar", cliente_id: cliente.id };
       const { error } = antiga ? await c.db.from("crm_visitas").update(linha).eq("id", antiga.id) : await c.db.from("crm_visitas").insert({ empresa_id: c.empresa.id, ...linha });
       if (error) throw error;
       if (ETAPAS.indexOf(cliente.etapa) >= 0 && ETAPAS.indexOf(cliente.etapa) < 3) await c.db.from("crm_clientes").update({ etapa: "Visita agendada" }).eq("id", cliente.id);
-      return { ok: true, feito: `${antiga ? "Visita alterada" : "Visita marcada"}: ${cliente.nome}, ${quando(linha)}${imovel ? `, cód. ${imovel.codigo}` : ""}`, ...(imovel_id ? {} : { aviso: "Sem imóvel definido: ficou como A confirmar." }), cliente_avisado: false };
+      return { ok: true, feito: `${antiga ? "Visita alterada" : "Visita marcada"}: ${cliente.nome}, ${quando(linha)}${imovel ? `, cód. ${imovel.codigo}` : ""}`, ...(imovel_id || semImovel ? {} : { aviso: "Sem imóvel definido: ficou como A confirmar." }), cliente_avisado: false };
     }
     case "cancelar_visita": {
       const v = (await lerAgenda(c)).visitas.find((x) => x.id === e.visita_id);
@@ -629,18 +624,23 @@ async function concluir(c: Trabalho, p: Qualquer): Promise<Qualquer> {
 
 const FEITO = /\b(anotei|salvei|marquei|remarquei|agendei|bloqueei|liberei|criei|cadastrei|publiquei|cancelei|alterei|atualizei|registrei|mandei|enviei|avisei|apaguei|adicionei|inclui|coloquei|risquei|conclui)\b/;
 
-export const IMOVEIS: Oficio = { instrucoes, situacao, ferramentas: FERRAMENTAS, executar };
+export const IMOVEIS: Oficio = { instrucoes, situacao, ferramentas: FERRAMENTAS, executar, sistema: true };
 
 export async function obedecer(c: Trabalho, turnos: Turno[], oficio: Oficio = IMOVEIS): Promise<Resposta> {
   const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
   const messages = arrumarTurnos(turnos);
   if (!messages.length) return r;
-  const agora_ = await oficio.situacao(c);
+  const agora_ = await oficio.situacao(c), sistema = oficio.sistema ? await doSistema(c, "equipe") : null;
   const falar = () => conversar(c, {
-    system: [{ type: "text", text: oficio.instrucoes(c), cache_control: { type: "ephemeral" } }, { type: "text", text: agora_ }],
-    tools: oficio.ferramentas,
+    system: [{ type: "text", text: oficio.instrucoes(c) + (sistema?.instrucoes ?? ""), cache_control: { type: "ephemeral" } }, { type: "text", text: agora_ }],
+    tools: [...oficio.ferramentas, ...(sistema?.ferramentas ?? [])],
     messages,
-    usar: (nome, dados) => oficio.executar(c, r, nome, dados),
+    usar: async (nome, dados) => {
+      if (!sistema || !ehDoSistema(nome)) return await oficio.executar(c, r, nome, dados);
+      const res = await sistema.usar(nome, dados);
+      if (sistema.grava(nome) && !res?.erro) r.alterou = true;
+      return res;
+    },
     effort: "medium",
     voltas: 12,
     dica: " Diga a ele que não deu certo.",

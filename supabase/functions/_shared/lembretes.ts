@@ -77,7 +77,7 @@ export async function seguir(db: SupabaseClient, l: Qualquer, zona: string, agor
   } while (Date.parse(instante(data, hora, zona)) <= agora && n < 4000);
   const quando = instante(data, hora, zona);
   const { error: erro } = await db.from("pessoal_itens").insert({
-    empresa_id: l.empresa_id, conversa_id: l.conversa_id, tipo: l.tipo, texto: l.texto, local: l.local, valor: l.valor, data, hora, duracao: l.duracao, quando,
+    empresa_id: l.empresa_id, fone: l.fone ?? null, conversa_id: l.conversa_id, tipo: l.tipo, texto: l.texto, local: l.local, valor: l.valor, data, hora, duracao: l.duracao, quando,
     avisos: l.avisos, proximo: proximoAviso({ quando, avisos: l.avisos }, agora), repetir: l.repetir, dia_base: base, seguinte: false, estado: "aberto",
   });
   if (erro) throw erro;
@@ -107,7 +107,9 @@ export async function avisarPessoais(db: SupabaseClient, agora = Date.now()) {
       const zona = (config?.dados as Qualquer)?.calendarSettings?.zone || "America/Campo_Grande";
       const a = textoDoAviso(l, agora, zona);
       if (!proximo) await seguir(db, l, zona, agora);
-      await avisar(db, l.empresa_id, a);
+      // O aviso no celular vai para todos os aparelhos da empresa: com mais de uma pessoa no painel, o que é pessoal fica só no WhatsApp
+      const { data: membros } = await db.from("membros").select("user_id").eq("empresa_id", l.empresa_id).limit(2);
+      if ((membros?.length ?? 0) < 2) await avisar(db, l.empresa_id, a);
       if (!l.conversa_id) continue;
       const { data: k } = await db.from("conversas").select("id, canal_id, contato_id, ultima_entrada_em").eq("id", l.conversa_id).maybeSingle();
       if (k?.ultima_entrada_em && agora - Date.parse(k.ultima_entrada_em) <= JANELA) await mandar(db, k, l.empresa_id, `*${a.titulo}:* ${a.texto}`);

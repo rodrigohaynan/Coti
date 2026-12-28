@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { atender, completarFicha, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { AGENDA_PADRAO, atender, chaveFone, completarFicha, ErroIA, iaDisponivel, iaLiberada, MODELO, passouDoLimite, type Turno } from "../_shared/agente.ts";
+import { apresentar, enderecoPublico, novoSegredo } from "../_shared/conector.ts";
+import { atendenteDe } from "../_shared/segmentos.ts";
 import { lerPrints, printsValidos } from "../_shared/leitor.ts";
 import { aprender } from "../_shared/aprendizado.ts";
 import { avisar, chavePublica, enderecoValido } from "../_shared/avisos.ts";
@@ -53,15 +55,26 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
   const { data: empresa } = await db.from("empresas").select("id, nome, segmento, config").eq("id", empresaId).maybeSingle();
   if (!empresa) return falha(404, "empresa", "Empresa não encontrada.");
 
-  const liberada = empresa.segmento === "imobiliario" && (await iaLiberada(db, empresaId));
+  const liberada = await iaLiberada(db, empresaId), imoveis = empresa.segmento === "imobiliario";
+  const admin = ["dono", "admin"].includes(papel);
   const comChave = liberada && iaDisponivel();
 
+  const operador = async () => !!(await db.from("operadores").select("user_id").eq("user_id", usuario).maybeSingle()).data;
+
   switch (corpo.acao) {
+    case "liberar": {
+      if (!(await operador())) return falha(403, "operador", "Só a Cotidiana pode liberar a assistente.");
+      const { error } = liberada ? { error: null } : await db.from("ia_empresas").insert({ empresa_id: empresaId });
+      return error ? falha(500, "banco", "Não consegui liberar.") : ok({ ok: true });
+    }
     case "situacao": {
       const { data: uso } = await db.from("robo_uso").select("dia, respostas, tokens_entrada, tokens_saida")
         .eq("empresa_id", empresaId).order("dia", { ascending: false }).limit(31);
       return ok({
         liberada,
+        ia: empresa.config?.ia ?? null,
+        papel,
+        operador: !liberada && (await operador()),
         chave: comChave,
         chave_aceita: comChave ? await chaveAceita() : null,
         audio: !!(Deno.env.get("GROQ_API_KEY") || Deno.env.get("OPENAI_API_KEY")),
@@ -87,7 +100,7 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
       const c = { db, empresa: { ...empresa, config: { ...(empresa.config ?? {}), ia } }, simular: true };
       if (await passouDoLimite(c)) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
       try {
-        const r = await atender(c, turnos);
+        const r = await atender(c, turnos, atendenteDe(empresa.segmento));
         return ok({ textos: r.textos, acoes: r.acoes, transferir: r.transferir });
       } catch (e) {
         console.error("simular", e);
@@ -96,7 +109,7 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
     }
     // Cadastro de imóvel por print: lê as imagens e devolve a ficha para revisão
     case "ler_imovel": {
-      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!liberada || !imoveis) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
       if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
       if (!printsValidos(corpo.prints)) return falha(400, "prints", "Envie de 1 a 4 prints em JPG, PNG ou WebP.");
       if (await passouDoLimite({ db, empresa })) return falha(429, "limite", "O limite de respostas de hoje foi atingido.");
@@ -114,14 +127,99 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
       const ia = {
         ativo: n.ativo !== false,
         nome: String(n.nome ?? "").trim().slice(0, 30) || "LIA",
-        corretor: String(n.corretor ?? "").trim().slice(0, 60) || "Rodrigo Amaral",
+        corretor: String(n.corretor ?? "").trim().slice(0, 60),
         conhecimento: String(n.conhecimento ?? "").trim().slice(0, 6000),
         instagram: n.instagram === true, // responde também no Direct
         retomar: n.retomar !== false, // chama o cliente parado antes de fechar a janela de 24 horas
+        ...(imoveis ? {} : { retomar: false }), // só a imobiliária puxa conversa parada
         limite_diario: Math.min(2000, Math.max(10, Math.round(Number(n.limite_diario)) || 300)),
       };
       const { error } = await db.from("empresas").update({ config: { ...(empresa.config ?? {}), ia } }).eq("id", empresaId);
       return error ? falha(500, "banco", "Não consegui salvar.") : ok({ ia });
+    }
+    // Quem manda na assistente pelo WhatsApp. Vale por comando, então só o dono muda
+    case "pessoas": {
+      if (!admin) return falha(403, "papel", "Só o administrador vê quem comanda a assistente.");
+      const { data, error } = await db.from("assistente_pessoas").select("fone, nome, funcao").eq("empresa_id", empresaId).order("criado_em");
+      return error ? falha(500, "banco", "Não consegui ler as pessoas.") : ok({ pessoas: data ?? [] });
+    }
+    case "pessoa_salvar": {
+      if (papel !== "dono") return falha(403, "papel", "Só o dono da empresa pode dizer quem comanda a assistente.");
+      const digitos = String(corpo.telefone ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+      if (!/^[1-9]\d9?\d{8}$/.test(digitos)) return falha(400, "telefone", "Escreva o celular com DDD. Exemplo: 67 99999-0000.");
+      if (!["negocio", "pessoal"].includes(corpo.funcao)) return falha(400, "funcao", "Escolha a função.");
+      const nome = String(corpo.nome ?? "").trim().slice(0, 60);
+      if (!nome) return falha(400, "nome", "Escreva o nome da pessoa.");
+      const { data: canais } = await db.from("canais_whatsapp").select("numero_exibicao").eq("empresa_id", empresaId).eq("ativo", true);
+      const fone = chaveFone(digitos);
+      if (((canais ?? []) as Qualquer[]).some((c) => chaveFone(c.numero_exibicao) === fone)) return falha(400, "proprio", "Esse é o número da própria assistente. Use o celular da pessoa.");
+      const { data: atuais } = await db.from("assistente_pessoas").select("fone").eq("empresa_id", empresaId);
+      if ((atuais ?? []).length >= 20 && !((atuais ?? []) as Qualquer[]).some((p) => p.fone === fone)) return falha(400, "limite", "O limite é de 20 pessoas.");
+      const { error } = await db.from("assistente_pessoas").upsert({ empresa_id: empresaId, fone, nome, funcao: corpo.funcao }, { onConflict: "empresa_id,fone" });
+      return error ? falha(500, "banco", "Não consegui salvar.") : ok({ ok: true });
+    }
+    case "pessoa_apagar": {
+      if (papel !== "dono") return falha(403, "papel", "Só o dono da empresa pode mudar quem comanda a assistente.");
+      const { error } = await db.from("assistente_pessoas").delete().eq("empresa_id", empresaId).eq("fone", String(corpo.fone ?? ""));
+      return error ? falha(500, "banco", "Não consegui tirar.") : ok({ ok: true });
+    }
+    // Horários em que a assistente pode marcar
+    case "horarios": {
+      const { data } = await db.from("crm_config").select("dados").eq("empresa_id", empresaId).maybeSingle();
+      const a = { ...AGENDA_PADRAO, ...(imoveis ? {} : { weekend: false }), ...((data?.dados as Qualquer)?.calendarSettings ?? {}) };
+      return ok({ horarios: a.hours, fim_de_semana: a.weekend, duracao: a.duration });
+    }
+    case "horarios_salvar": {
+      if (!admin) return falha(403, "papel", "Só o administrador pode mudar os horários.");
+      const horas = [...new Set((Array.isArray(corpo.horarios) ? corpo.horarios : []).map(String).filter((h: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(h)))].sort().slice(0, 40);
+      if (!horas.length) return falha(400, "horarios", "Informe pelo menos um horário, como 09:00.");
+      const duracao = Math.min(480, Math.max(15, Math.round(Number(corpo.duracao)) || 60));
+      const { data, error: e } = await db.from("crm_config").select("dados").eq("empresa_id", empresaId).maybeSingle();
+      if (e) return falha(500, "banco", "Não consegui ler a agenda.");
+      const dados = { ...((data?.dados as Qualquer) ?? {}) };
+      dados.calendarSettings = { ...AGENDA_PADRAO, ...(dados.calendarSettings ?? {}), hours: horas, weekend: corpo.fim_de_semana === true, duration: duracao };
+      const { error } = await db.from("crm_config").upsert({ empresa_id: empresaId, dados }, { onConflict: "empresa_id" });
+      return error ? falha(500, "banco", "Não consegui salvar.") : ok({ ok: true });
+    }
+    // Ligação com o sistema da empresa. O segredo só aparece para o dono, e só quando é criado
+    case "conector": {
+      if (!admin) return falha(403, "papel", "Só o administrador vê a ligação com o sistema.");
+      const { data } = await db.from("conectores").select("url, nome, ferramentas, ativo, erro, testado_em").eq("empresa_id", empresaId).maybeSingle();
+      return ok({ conector: data ?? null });
+    }
+    case "conector_salvar": {
+      if (papel !== "dono") return falha(403, "papel", "Só o dono da empresa pode ligar o sistema.");
+      const url = enderecoPublico(corpo.url);
+      if (!url) return falha(400, "url", "Use um endereço completo, que comece com https:// e não seja interno.");
+      const { data: antes } = await db.from("conectores").select("url, segredo").eq("empresa_id", empresaId).maybeSingle();
+      // Endereço novo pede chave nova: a antiga não pode ir parar em outro servidor
+      const segredo = antes && antes.url === url && !corpo.trocar_chave ? antes.segredo : novoSegredo();
+      const { error } = await db.from("conectores").upsert({ empresa_id: empresaId, url, segredo, ativo: false, erro: null, ferramentas: [], nome: "" }, { onConflict: "empresa_id" });
+      return error ? falha(500, "banco", "Não consegui salvar.") : ok({ url, ...(segredo === antes?.segredo ? {} : { segredo }) });
+    }
+    case "conector_testar": {
+      if (!admin) return falha(403, "papel", "Só o administrador pode testar a ligação.");
+      const { data: con } = await db.from("conectores").select("url, segredo").eq("empresa_id", empresaId).maybeSingle();
+      if (!con) return falha(404, "conector", "Informe primeiro o endereço do sistema.");
+      const testado_em = new Date().toISOString();
+      try {
+        const { nome, ferramentas } = await apresentar(con);
+        if (!ferramentas.length) throw new Error("O sistema respondeu, mas não informou nenhuma ferramenta válida.");
+        const { error } = await db.from("conectores").update({ nome, ferramentas, ativo: true, erro: null, testado_em }).eq("empresa_id", empresaId);
+        if (error) throw error;
+        return ok({ nome, ferramentas });
+      } catch (e) {
+        console.error("conector", e);
+        const t = String((e as Error)?.message ?? "");
+        const erro = /^O sistema/.test(t) ? /respondeu (401|403)/.test(t) ? "O sistema recusou a chave. Confira se ela foi colada inteira." : t : "Não consegui falar com esse endereço.";
+        await db.from("conectores").update({ ativo: false, erro, testado_em }).eq("empresa_id", empresaId);
+        return falha(502, "conector", erro);
+      }
+    }
+    case "conector_apagar": {
+      if (papel !== "dono") return falha(403, "papel", "Só o dono da empresa pode desligar o sistema.");
+      await db.from("conectores").delete().eq("empresa_id", empresaId);
+      return ok({ ok: true });
     }
     case "instagram_conectar": {
       if (!["dono", "admin"].includes(papel)) return falha(403, "papel", "Só o administrador pode conectar o Instagram.");
@@ -208,7 +306,7 @@ export async function tratarAcao(db: SupabaseClient, usuario: string, papel: str
     }
     // Botão "Atualizar pela conversa" da ficha do cliente
     case "completar_ficha": {
-      if (!liberada) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
+      if (!liberada || !imoveis) return falha(403, "liberada", "A inteligência artificial não está liberada para esta empresa.");
       if (!comChave) return falha(409, "sem_chave", "Falta colar a chave da Anthropic no Supabase.");
       const { data: k } = await db.from("conversas").select("id, contatos(id, nome, wa_id)")
         .eq("id", String(corpo.conversa_id ?? "")).eq("empresa_id", empresaId).maybeSingle();

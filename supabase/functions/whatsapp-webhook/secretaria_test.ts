@@ -68,7 +68,8 @@ async function preparar(segmento = "imobiliario") {
   db = new BancoFalso();
   enviados = [], pedidos = [], avisos = [], roteiro = [], demora = 0;
   db.linhas("empresas").push({ id: "emp", nome: "Rodrigo Amaral Imóveis", segmento, config: {} });
-  db.linhas("ia_empresas").push({ empresa_id: "emp", secretaria: ["6793131112", "6791249793"] });
+  db.linhas("ia_empresas").push({ empresa_id: "emp" });
+  for (const fone of ["6793131112", "6791249793"]) db.linhas("assistente_pessoas").push({ empresa_id: "emp", fone, nome: "Rodrigo Amaral", funcao: "negocio" });
   (db as any).storage = { from: () => ({ upload: (c: string) => (fotosSalvas.push(c), Promise.resolve({ error: null })), getPublicUrl: (c: string) => ({ data: { publicUrl: `https://pub/${c}` } }) }) };
   db.linhas("crm_clientes").push({ id: "cl", empresa_id: "emp", nome: "Danilo Freitas", telefone: "(67) 99999-0000", etapa: "Qualificado", dados: {} });
   db.linhas("canais_whatsapp").push({ id: "canal", tipo: "whatsapp", empresa_id: "emp", phone_number_id: "PNID", ativo: true });
@@ -120,7 +121,7 @@ Deno.test({ name: "só os telefones autorizados mandam; os demais são clientes"
   igual(avisos.length, 0); // falar com ela não gera aviso
   igual(db.linhas("contatos").map((k) => !!k.interno), [true, true, false]);
   igual(db.linhas("crm_clientes").length, 2); // o Danilo e o cliente de agora: nenhuma ficha para o corretor
-  db.linhas("ia_empresas")[0].secretaria = [];
+  db.linhas("assistente_pessoas").length = 0;
   roteiro = [texto("Oi!")];
   await chega("oi", "556793131112");
   assert(!pedidos.at(-1).tools.some((t: any) => t.name === "alterar_imovel"));
@@ -392,7 +393,7 @@ Deno.test({ name: "ficha completa: secretária grava endereço, mapa e dados int
 
 Deno.test({ name: "cada número com sua função: pessoal não mexe no CRM e o CRM não vê o pessoal", ...opcoes, fn: async () => {
   await preparar();
-  Object.assign(db.linhas("ia_empresas")[0], { secretaria: ["6793131112"], secretaria_pessoal: ["6791249793"] });
+  db.linhas("assistente_pessoas")[1].funcao = "pessoal";
   const eu = "556791249793";
   let r: any[] = [];
   const guarda = (proximo: any) => (c: any) => (r.push(...resultados(c)), proximo);

@@ -15,8 +15,9 @@ import {
   type Turno,
 } from "./agente.ts";
 import { avisar } from "./avisos.ts";
-import { IMOVEIS, obedecer } from "./secretaria.ts";
-import { PESSOAL } from "./pessoal.ts";
+import { obedecer } from "./secretaria.ts";
+import type { Pessoa } from "./pessoas.ts";
+import { atendenteDe, oficioDe, quemAssume } from "./segmentos.ts";
 import { nomeDoImovel } from "./nomes.ts";
 import { conversasRecentes, ehInstagram, semCartoes } from "./instagram.ts";
 import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
@@ -33,8 +34,8 @@ interface Entrada {
   ev: MensagemRecebida;
   token: string;
   enviarSaida: Enviar;
-  /** Quem escreve é o próprio corretor: a assistente trabalha para ele em vez de atender */
-  secretaria?: "imoveis" | "pessoal" | false;
+  /** Quem escreve é da empresa: a assistente trabalha para a pessoa em vez de atender */
+  secretaria?: Pessoa | null;
 }
 
 const FOTOS = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -91,8 +92,8 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     try {
       if (await passouDoLimite(ctx)) throw new ErroIA("Limite diário de respostas da IA atingido");
       r = e.secretaria
-        ? await obedecer({ ...ctx, conversa, mensagemId: e.mensagemId, token: e.token }, await historico(e, conversa.fluxo_estado?.secretaria?.desde), e.secretaria === "pessoal" ? PESSOAL : IMOVEIS)
-        : await atender(ctx, await historico(e));
+        ? await obedecer({ ...ctx, conversa, mensagemId: e.mensagemId, token: e.token, pessoa: e.secretaria }, await historico(e, conversa.fluxo_estado?.secretaria?.desde), oficioDe(e.empresa.segmento, e.secretaria.funcao))
+        : await atender(ctx, await historico(e), atendenteDe(e.empresa.segmento));
     } catch (erro) {
       console.error("IA", erro);
       await db.from("webhook_eventos").insert({ corpo: { origem: "ia", conversa: conversa.id }, erro: String(erro) });
@@ -103,7 +104,7 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
       }
       if (!conversa.fluxo_estado?.ia) return false; // começo de conversa: o roteiro fixo dá conta
       await passarAoCorretor(ctx, "A assistente não conseguiu responder à última mensagem. Continue o atendimento.", "Falha na IA");
-      const aviso = "Recebi sua mensagem! Vou pedir para o corretor continuar com você por aqui.";
+      const aviso = `Recebi sua mensagem! Vou pedir para ${quemAssume(e.empresa.segmento)} continuar com você por aqui.`;
       await e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: aviso }), aviso, "texto");
       await mudarStatus(e, "aguardando");
       return true;

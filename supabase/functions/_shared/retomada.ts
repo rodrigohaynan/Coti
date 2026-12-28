@@ -9,7 +9,8 @@ import {
 import { avisar } from "./avisos.ts";
 import { ehInstagram, semCartoes } from "./instagram.ts";
 import { instante, mandar } from "./lembretes.ts";
-import { ehChefe, obedecer } from "./secretaria.ts";
+import { pessoaDe } from "./pessoas.ts";
+import { obedecer } from "./secretaria.ts";
 import { PESSOAL } from "./pessoal.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -98,7 +99,8 @@ export async function retomarTudo(db: SupabaseClient, agora = Date.now()) {
     if (feitas >= POR_VEZ) break;
     const empresa = k.empresas;
     // Uma decisão por silêncio: só volta a pensar se o cliente escrever de novo
-    if (!iaLigada(empresa) || empresa.config?.ia?.retomar === false || k.fluxo_estado?.secretaria || k.fluxo_estado?.retomar?.entrada === k.ultima_entrada_em) continue;
+    // Só no imobiliário: na advocacia, puxar conversa para contratar é captação de clientela, vedada pela OAB
+    if (empresa?.segmento !== "imobiliario" || !iaLigada(empresa) || empresa.config?.ia?.retomar === false || k.fluxo_estado?.secretaria || k.fluxo_estado?.retomar?.entrada === k.ultima_entrada_em) continue;
     try {
       if (await retomar(db, k, agora)) feitas++;
     } catch (e) {
@@ -112,9 +114,9 @@ export async function retomarTudo(db: SupabaseClient, agora = Date.now()) {
 async function retomar(db: SupabaseClient, k: Qualquer, agora: number): Promise<boolean> {
   const empresa = k.empresas;
   const { data: contato } = await db.from("contatos").select("id, nome, wa_id, cliente_id").eq("id", k.contato_id).maybeSingle();
-  if (!contato || (await ehChefe(db, k.empresa_id, contato.wa_id))) return false;
+  if (!contato || (await pessoaDe(db, k.empresa_id, contato.wa_id))) return false;
   if (ehInstagram(contato.wa_id) && empresa.config?.ia?.instagram !== true) return false;
-  const c: Contexto = { db, empresa: { id: empresa.id, nome: empresa.nome, config: empresa.config }, contato, conversaId: k.id };
+  const c: Contexto = { db, empresa: { id: empresa.id, nome: empresa.nome, segmento: empresa.segmento, config: empresa.config }, contato, conversaId: k.id };
   const { agenda, visitas } = await lerAgenda(c);
   const quando = horaDeRetomar(k.ultima_entrada_em, agenda.zone);
   if (!quando || agora < quando) return false;

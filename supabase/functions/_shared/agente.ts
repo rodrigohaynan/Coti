@@ -10,6 +10,7 @@ import { avisar } from "./avisos.ts";
 import { fichaDoImovel, formatarValor, type Imovel, paginaDoImovel, semPrecoAntigo } from "./imoveis.ts";
 import { ehInstagram, NAO_LIBERADA } from "./instagram.ts";
 import { cpfValido, normalizar } from "./motor.ts";
+import { doSistema, ehDoSistema } from "./conector.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -25,7 +26,7 @@ export interface ConfigIA {
 }
 export interface Contexto {
   db: SupabaseClient;
-  empresa: { id: string; nome: string; config?: { site?: string; ia?: ConfigIA } | null };
+  empresa: { id: string; nome: string; segmento?: string; config?: { site?: string; ia?: ConfigIA } | null };
   contato?: { id: string; nome: string | null; wa_id: string };
   conversaId?: string;
   simular?: boolean; // teste no CRM: consulta de verdade, mas não grava nem envia
@@ -39,6 +40,16 @@ export interface Resposta {
   alterou: boolean; // já gravou ou enviou algo: a resposta não pode ser descartada
 }
 
+/** Como a assistente atende os clientes de um segmento. */
+export interface Atendente {
+  instrucoes: (empresa: Contexto["empresa"], instagram?: boolean) => string;
+  situacao: (c: Contexto) => Promise<string>;
+  ferramentas: Qualquer[];
+  executar: (c: Contexto, r: Resposta, nome: string, dados: Qualquer) => Promise<Qualquer>;
+  transferida: string; // o que dizer se ela só chamou alguém
+  imoveis?: boolean;
+}
+
 export const MODELO = () => Deno.env.get("IA_MODELO") || "claude-haiku-5-5";
 export const iaDisponivel = () => !!Deno.env.get("ANTHROPIC_API_KEY");
 /** A chave é de quem opera o sistema: só vale para as empresas liberadas em ia_empresas. */
@@ -47,7 +58,7 @@ export async function iaLiberada(db: SupabaseClient, empresaId: string): Promise
   return !!data;
 }
 export const iaLigada = (empresa: Qualquer) =>
-  iaDisponivel() && empresa?.segmento === "imobiliario" && empresa?.config?.ia?.ativo !== false;
+  iaDisponivel() && ["imobiliario", "juridico", "geral"].includes(empresa?.segmento) && empresa?.config?.ia?.ativo !== false;
 
 // ---------------------------------------------------------------------
 // Agenda (mesmas regras do CRM)
@@ -102,7 +113,7 @@ export function horariosLivres(
 }
 export async function lerAgenda(c: Contexto) {
   const { data } = await c.db.from("crm_config").select("dados").eq("empresa_id", c.empresa.id).maybeSingle();
-  const agenda: Agenda = { ...AGENDA_PADRAO, ...((data?.dados as Qualquer)?.calendarSettings ?? {}) };
+  const agenda: Agenda = { ...AGENDA_PADRAO, ...(["juridico", "geral"].includes(c.empresa.segmento ?? "") ? { weekend: false } : {}), ...((data?.dados as Qualquer)?.calendarSettings ?? {}) };
   const { data: visitas, error } = await c.db.from("crm_visitas")
     .select("id, data, hora, duracao, status, cliente_id, imovel_id").eq("empresa_id", c.empresa.id);
   // Compromisso pessoal ocupa o horário, mas quem atende cliente só fica sabendo que está ocupado
@@ -118,7 +129,7 @@ export const MEMORIA = () => ({
   asked: [], presented: [], slots: [], propertyId: "",
 });
 export const ETAPAS = ["Novo contato", "Qualificado", "Imóveis apresentados", "Visita agendada", "Proposta", "Fechado"];
-const noInstagram = (c: Contexto) => ehInstagram(c.contato?.wa_id);
+export const noInstagram = (c: Contexto) => ehInstagram(c.contato?.wa_id);
 export const chaveFone = (v: string) => {
   if (ehInstagram(v)) return "";
   let d = String(v ?? "").replace(/\D/g, "");
@@ -131,7 +142,7 @@ export async function fichaDoContato(db: SupabaseClient, empresaId: string, cont
   const q = db.from("crm_clientes").select(campos).eq("empresa_id", empresaId);
   return await (k?.cliente_id ? q.eq("id", k.cliente_id) : q.eq("contato_id", contatoId)).maybeSingle() as { data: Qualquer; error: Qualquer };
 }
-async function ficha(c: Contexto): Promise<Qualquer | null> {
+export async function ficha(c: Contexto): Promise<Qualquer | null> {
   if (!c.contato) return null;
   const buscar = () => fichaDoContato(c.db, c.empresa.id, c.contato!.id);
   const { data, error } = await buscar();
@@ -157,7 +168,7 @@ async function ficha(c: Contexto): Promise<Qualquer | null> {
   }
   return (await buscar()).data ?? null;
 }
-async function mudarFicha(c: Contexto, mudar: (dados: Qualquer, f: Qualquer) => void, etapa?: string) {
+export async function mudarFicha(c: Contexto, mudar: (dados: Qualquer, f: Qualquer) => void, etapa?: string) {
   const f = await ficha(c);
   if (!f) return null;
   const dados = { ...(f.dados ?? {}) };
@@ -167,7 +178,7 @@ async function mudarFicha(c: Contexto, mudar: (dados: Qualquer, f: Qualquer) => 
   await c.db.from("crm_clientes").update({ dados, nome: f.nome, telefone: f.telefone ?? null, ...(avanca ? { etapa } : {}) }).eq("id", f.id);
   return f;
 }
-async function somarAoLead(c: Contexto, novos: Record<string, string>) {
+export async function somarAoLead(c: Contexto, novos: Record<string, string>) {
   if (!c.contato || !c.conversaId) return;
   const { data } = await c.db.from("leads").select("id, dados").eq("conversa_id", c.conversaId);
   const atual = (data ?? []).at(-1) as Qualquer;
@@ -574,8 +585,8 @@ export async function passarAoCorretor(c: Contexto, resumo: string, motivo: stri
 // ---------------------------------------------------------------------
 export function instrucoes(empresa: Contexto["empresa"], instagram = false): string {
   const ia = empresa.config?.ia ?? {};
-  const corretor = ia.corretor || "Rodrigo Amaral";
-  const primeiro = corretor.split(" ")[0];
+  const corretor = ia.corretor || empresa.nome;
+  const primeiro = ia.corretor ? corretor.split(" ")[0] : "corretor";
   const formato = instagram
     ? `- Escreva sem negrito, títulos nem tabelas.
 - Você não tem o telefone do cliente. Antes de marcar visita ou chamar o corretor, peça o WhatsApp dele com DDD, uma única vez, e anote na ficha. Se ele estiver irritado, chame o corretor sem pedir nada. Receber o telefone não é motivo para chamar o corretor: anote e continue o atendimento de onde parou.
@@ -628,7 +639,7 @@ Se ele aceitar, peça os dados aos poucos, no máximo dois por mensagem: nome co
 Se o cliente estiver irritado ou decepcionado, reconheça o problema com sinceridade em uma frase, sem se justificar, e chame o corretor na hora. Não tente vender.
 
 # Sobre o negócio
-${ia.conhecimento?.trim().slice(0, 6000) || `${corretor} atende em Campo Grande/MS.`}`;
+${ia.conhecimento?.trim().slice(0, 6000) || "Ainda não há informações cadastradas."}`;
 }
 
 async function dadosSimulacao(c: Contexto): Promise<Record<string, string>> {
@@ -637,11 +648,17 @@ async function dadosSimulacao(c: Contexto): Promise<Record<string, string>> {
   const tudo = Object.assign({}, ...((data ?? []) as Qualquer[]).map((l) => l.dados));
   return Object.fromEntries(Object.entries(tudo).filter(([k, v]) => v && /^fin_(?!.*_(qual|opcao)$)/.test(k))) as Record<string, string>;
 }
+/** O que já foi anotado para o caso ou pedido desta conversa. */
+export async function dadosDoLead(c: Contexto): Promise<Record<string, string>> {
+  if (!c.contato || !c.conversaId) return {};
+  const { data } = await c.db.from("leads").select("dados").eq("conversa_id", c.conversaId).order("criado_em", { ascending: false }).limit(1);
+  return ((data?.[0] as Qualquer)?.dados ?? {}) as Record<string, string>;
+}
 /** O CPF já guardado não precisa ir de novo para a IA. */
 const semCPF = (fin: Record<string, string>) => fin.fin_cpf ? { ...fin, fin_cpf: "já informado" } : fin;
 
 /** O que o corretor respondeu pessoalmente. No histórico, essas mensagens parecem da assistente. */
-async function doCorretor(c: Contexto): Promise<string[]> {
+export async function doCorretor(c: Contexto): Promise<string[]> {
   if (!c.conversaId) return [];
   const { data } = await c.db.from("mensagens").select("texto, status").eq("conversa_id", c.conversaId).eq("direcao", "saida").eq("autor", "atendente").order("criado_em", { ascending: false }).limit(8);
   return ((data ?? []) as Qualquer[]).filter((m) => m.texto && m.status !== "falhou" && !m.texto.startsWith("[")).reverse().map((m) => m.texto.slice(0, 500));
@@ -805,23 +822,33 @@ export async function conversar(
   return final;
 }
 
-export async function atender(c: Contexto, turnos: Turno[]): Promise<Resposta> {
+export async function atender(c: Contexto, turnos: Turno[], a: Atendente = IMOVEIS_CLIENTE): Promise<Resposta> {
   const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
   const messages: Qualquer[] = arrumarTurnos(turnos);
   if (!messages.length) return r;
+  const sistema = await doSistema(c, "cliente");
+  const usar = async (nome: string, dados: Qualquer) => {
+    if (!ehDoSistema(nome) || !sistema) return await a.executar(c, r, nome, dados);
+    r.acoes.push(`Sistema da empresa: ${nome.replace("sistema_", "").replace(/_/g, " ")}`);
+    if (sistema.grava(nome) && !c.simular) r.alterou = true;
+    return await sistema.usar(nome, dados);
+  };
   const system = [
-    { type: "text", text: instrucoes(c.empresa, noInstagram(c)) + await licoes(c), cache_control: { type: "ephemeral" } },
+    { type: "text", text: a.instrucoes(c.empresa, noInstagram(c)) + (sistema?.instrucoes ?? "") + await licoes(c), cache_control: { type: "ephemeral" } },
     {
       type: "text",
-      text: await situacao(c) + (turnos.some((t) => t.role === "assistant") ? "" : "\nEsta é a sua primeira mensagem para ele: apresente-se em poucas palavras."),
+      text: await a.situacao(c) + (turnos.some((t) => t.role === "assistant") ? "" : "\nEsta é a sua primeira mensagem para ele: apresente-se em poucas palavras."),
     },
   ];
-  let final = await conversar(c, { system, tools: FERRAMENTAS, messages, usar: (nome, dados) => executar(c, r, nome, dados) });
-  if (!final && r.transferir) final = "Já chamei o corretor, ele continua com você por aqui.";
+  let final = await conversar(c, { system, tools: [...a.ferramentas, ...(sistema?.ferramentas ?? [])], messages, usar, ...(a.imoveis ? {} : { dica: " Se for importante, chame alguém da equipe." }) });
+  if (!final && r.transferir) final = a.transferida;
   if (!final && !r.encerrar) throw new ErroIA("A IA não respondeu");
-  r.textos = baloes(await falarSemCodigo(c, final));
+  r.textos = baloes(a.imoveis ? await falarSemCodigo(c, final) : final);
   return r;
 }
+
+/** O corretor de imóveis: é o atendimento da Lígia. */
+export const IMOVEIS_CLIENTE: Atendente = { instrucoes, situacao, ferramentas: FERRAMENTAS, executar, transferida: "Já chamei o corretor, ele continua com você por aqui.", imoveis: true };
 
 const LEITURA = `Você lê a conversa de um corretor de imóveis com um cliente e completa a ficha do cliente no CRM.
 

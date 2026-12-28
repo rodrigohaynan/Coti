@@ -24,7 +24,7 @@ import { fichaDoImovel, varsDoImovel } from "../_shared/imoveis.ts";
 import { fichaDoContato, iaLiberada, iaLigada } from "../_shared/agente.ts";
 import { atenderComIA } from "../_shared/conversa_ia.ts";
 import { avisar } from "../_shared/avisos.ts";
-import { ehChefe } from "../_shared/secretaria.ts";
+import { pessoaDe } from "../_shared/pessoas.ts";
 import { ehInstagram } from "../_shared/instagram.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -193,7 +193,7 @@ export async function atenderConversa(
   const empresa = canal.empresas;
   const comIA = iaLigada(empresa) && (await iaLiberada(db, canal.empresa_id));
   const avisarCorretor = async (texto: string) => {
-    if (empresa?.segmento !== "imobiliario" || ev.formato === "reaction") return;
+    if (ev.formato === "reaction") return;
     const { data: ficha } = await fichaDoContato(db, canal.empresa_id, contato.id, "id, nome");
     await avisar(db, canal.empresa_id, {
       titulo: `${instagram ? "📸" : "💬"} ${ficha?.nome ?? contato.nome ?? "Cliente"}`,
@@ -207,7 +207,7 @@ export async function atenderConversa(
   };
 
   // O próprio corretor escrevendo: a assistente vira secretária dele, sem aviso nem roteiro de cliente
-  const secretaria = !instagram && comIA && (await ehChefe(db, canal.empresa_id, ev.wa_id));
+  const secretaria = !instagram && comIA && (await pessoaDe(db, canal.empresa_id, ev.wa_id));
   // Número do próprio corretor não é cliente: some do CRM. Se deixar de ser da secretária, volta
   if (!instagram && comIA && !!contato.interno !== !!secretaria) {
     contato.interno = !!secretaria;
@@ -276,14 +276,14 @@ export async function atenderConversa(
     await marcarComoLida(ev.phone_number_id, token, ev.wa_message_id, true).catch(() => {});
     const atendeu = await atenderComIA({
       db,
-      empresa: { id: canal.empresa_id, nome: empresa.nome, config: empresa.config },
+      empresa: { id: canal.empresa_id, nome: empresa.nome, segmento: empresa.segmento, config: empresa.config },
       contato,
       conversa,
       mensagemId,
       ev,
       token,
       enviarSaida,
-      secretaria,
+      secretaria: secretaria || null,
     });
     if (secretaria) return;
     if (recusada && !enviadas) return await passarParaCorretor(`Ficou sem resposta: ${resumoMensagem(ev)}`);

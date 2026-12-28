@@ -251,7 +251,7 @@ Deno.test("preço vale pelo cadastro", () => {
   igual(semPrecoAntigo("Casa\n💰 Valor: R$ 315.000\nValor do condomínio: R$ 300\nÓtima"), "Casa\nValor do condomínio: R$ 300\nÓtima");
 });
 
-Deno.test({ name: "sem chave, desligada ou no jurídico, segue o roteiro fixo", ...opcoes, fn: async () => {
+Deno.test({ name: "sem chave, desligada ou não liberada, segue o roteiro fixo", ...opcoes, fn: async () => {
   await preparar();
   Deno.env.delete("ANTHROPIC_API_KEY");
   await chega("oi");
@@ -266,9 +266,6 @@ Deno.test({ name: "sem chave, desligada ou no jurídico, segue o roteiro fixo", 
   igual(enviados.at(-1).type, "interactive");
   const s = await tratarAcao(db as any, "u", "dono", { empresa_id: "emp", acao: "simular", mensagens: [{ de: "cliente", texto: "oi" }] });
   igual([s.status, pedidos.length], [403, 0]);
-  await preparar("juridico");
-  await chega("oi");
-  assert(enviados.length && !pedidos.length);
 } });
 
 Deno.test({ name: "limite diário e corretor que assume no meio", ...opcoes, fn: async () => {
@@ -358,7 +355,7 @@ Deno.test("partes puras: turnos, balões, agenda e instruções", () => {
   igual(horariosLivres(ag, [], "2026-12-17", { dia: "2026-12-17", hora: "09:30" }), ["10:30"]);
   const bloq = { ...ag, blocked: [{ from: "2026-12-21", to: "2026-12-23", note: "Viagem" }, { from: "2026-12-28", to: "2026-12-28" }] };
   igual(["2026-12-21", "2026-12-23", "2026-12-24", "2026-12-28"].map((d) => horariosLivres(bloq, [], d, { dia: "2026-12-17", hora: "08:00" }).length), [0, 0, 2, 0]);
-  assert(instrucoes({ id: "e", nome: "x" }).includes("assistente virtual de Rodrigo Amaral"));
+  assert(instrucoes({ id: "e", nome: "Imobiliária X" }).includes("assistente virtual de Imobiliária X") && !instrucoes({ id: "e", nome: "x" }).includes("Rodrigo"));
 });
 
 Deno.test({ name: "ficha guarda dados sem campo próprio, sem repetir nem aceitar o que é proibido", ...opcoes, fn: async () => {

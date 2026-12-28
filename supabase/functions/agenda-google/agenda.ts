@@ -80,17 +80,18 @@ function fim(data: string, hora: string, minutos: number): string {
   const d = new Date(Date.parse(`${data}T${hora.slice(0, 5)}:00Z`) + minutos * 60_000);
   return `${d.toISOString().slice(0, 10)}T${doisDigitos(d.getUTCHours())}:${doisDigitos(d.getUTCMinutes())}:00`;
 }
-export function evento(v: Qualquer, cliente: Qualquer, imovel: Qualquer, zona: string, site = "") {
+export function evento(v: Qualquer, cliente: Qualquer, imovel: Qualquer, zona: string, site = "", segmento = "imobiliario") {
+  const nome = segmento === "juridico" ? "consulta" : "visita";
   return {
     status: "confirmed",
-    summary: `${v.status === "A confirmar" ? "A confirmar: visita" : "Visita"} ${cliente?.nome ?? "cliente"}${imovel?.codigo ? ` · cód. ${imovel.codigo}` : ""}`,
+    summary: `${v.status === "A confirmar" ? `A confirmar: ${nome}` : nome[0].toUpperCase() + nome.slice(1)} ${cliente?.nome ?? "cliente"}${imovel?.codigo ? ` · cód. ${imovel.codigo}` : ""}`,
     location: [imovel?.crm?.address, imovel?.bairro, imovel?.cidade].filter(Boolean).join(", "),
     description: [
       imovel?.titulo,
       mapaDe(imovel?.crm) && `Mapa: ${mapaDe(imovel?.crm)}`,
       cliente?.telefone && `WhatsApp: ${cliente.telefone}`,
       imovel?.codigo && site && `${site.replace(/\/$/, "")}/imovel/${imovel.codigo}`,
-      "Altere pelo CRM: mudanças feitas aqui não voltam para lá.",
+      `Altere pelo ${segmento === "imobiliario" ? "CRM" : "Cotidiana Atende"}: mudanças feitas aqui não voltam para lá.`,
     ].filter(Boolean).join("\n"),
     start: { dateTime: `${v.data}T${v.hora.slice(0, 5)}:00`, timeZone: zona },
     end: { dateTime: fim(v.data, v.hora, v.duracao || 60), timeZone: zona },
@@ -128,7 +129,7 @@ export async function sincronizar(db: SupabaseClient, conta: Qualquer) {
     db.from("pessoal_itens").select("id, tipo, texto, local, valor, data, hora, duracao, estado").eq("empresa_id", empresa_id).limit(5000),
     db.from("agenda_google_eventos").select("visita_id, enviado").eq("empresa_id", empresa_id).limit(5000),
     db.from("crm_config").select("dados").eq("empresa_id", empresa_id).maybeSingle(),
-    db.from("empresas").select("config").eq("id", empresa_id).maybeSingle(),
+    db.from("empresas").select("config, segmento").eq("id", empresa_id).maybeSingle(),
   ]);
   // Leitura com falha não pode parecer "não há visitas" e apagar tudo do Google
   const falhou = visitas.error ?? lembretes.error ?? pessoais.error ?? enviados.error;
@@ -158,7 +159,7 @@ export async function sincronizar(db: SupabaseClient, conta: Qualquer) {
   const de = (lista: Qualquer, id: string) => ((lista.data ?? []) as Qualquer[]).find((x) => x.id === id);
   const zona = (config.data?.dados as Qualquer)?.calendarSettings?.zone || "America/Campo_Grande";
   for (const v of valem) {
-    const corpo = (v.pessoal ? eventoPessoal : v.lembrete ? eventoLembrete : evento)(v, de(clientes, v.cliente_id), de(imoveis, v.imovel_id), zona, (empresa.data?.config as Qualquer)?.site);
+    const corpo = (v.pessoal ? eventoPessoal : v.lembrete ? eventoLembrete : evento)(v, de(clientes, v.cliente_id), de(imoveis, v.imovel_id), zona, (empresa.data?.config as Qualquer)?.site, (empresa.data as Qualquer)?.segmento);
     const enviado = JSON.stringify(corpo);
     if (antes.get(v.id) === enviado) continue;
     const mudar = () => google(cal, `/${idDo(v.id)}`, "PATCH", corpo);

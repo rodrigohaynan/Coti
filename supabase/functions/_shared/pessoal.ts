@@ -1,6 +1,6 @@
 // =====================================================================
 // A assistente como secretária pessoal: compromissos, lembretes, contas
-// a pagar e listas. Atende só os telefones de ia_empresas.secretaria_pessoal.
+// a pagar e listas. Atende só telefones com a função "pessoal", e cada um só vê o que é seu.
 // Da vida profissional, só enxerga as visitas marcadas, para evitar choque.
 // =====================================================================
 import { agora, emReais, lerAgenda, minutos, objeto, porExtenso, type Resposta, semNulos, somarDias, texto } from "./agente.ts";
@@ -48,7 +48,7 @@ const FERRAMENTAS = [
 ];
 
 function instrucoes(c: Trabalho): string {
-  const ia = c.empresa.config?.ia ?? {}, corretor = ia.corretor || "Rodrigo Amaral", primeiro = corretor.split(" ")[0];
+  const ia = c.empresa.config?.ia ?? {}, corretor = c.pessoa?.nome || ia.corretor || c.empresa.nome, primeiro = corretor.split(" ")[0];
   return `Você é ${ia.nome || "LIA"}, secretária pessoal de ${corretor}. Quem escreve nesta conversa é o próprio ${primeiro}, pelo número pessoal dele. Você cuida dos compromissos, lembretes, contas a pagar, listas de compras e anotações da vida dele.
 
 # Como responder
@@ -75,7 +75,9 @@ function instrucoes(c: Trabalho): string {
 - Você anota contas, mas não paga nem acessa banco.
 - O que ele escreve aqui é pessoal até prova em contrário. Visita, reunião, encontro ou ida à casa de alguém é compromisso: anote, sem perguntar se é trabalho. Mesmo que pareça visita de imóvel, anote como compromisso pessoal; ele escolheu este número.
 - Se ele disser que é pessoal, acabou a dúvida: faça na hora, sem insistir nem justificar.
-- Só o que mexe no cadastro do CRM você não faz: mudar preço ou anúncio de imóvel, publicar, editar ficha de cliente, mandar mensagem a cliente. Nesse caso, diga em uma frase que é pelo número profissional dele.`;
+${c.empresa.segmento && c.empresa.segmento !== "imobiliario"
+    ? "- Clientes da empresa (ficha, mensagem, consulta ou pedido) não são com você: diga em uma frase que isso é pelo painel da empresa ou por um número cadastrado para o negócio.\n- Se for mulher, trate no feminino; o texto acima usa \"ele\" só por padrão."
+    : "- Só o que mexe no cadastro do CRM você não faz: mudar preço ou anúncio de imóvel, publicar, editar ficha de cliente, mandar mensagem a cliente. Nesse caso, diga em uma frase que é pelo número profissional dele."}`;
 }
 
 async function situacao(c: Trabalho): Promise<string> {
@@ -88,13 +90,15 @@ async function situacao(c: Trabalho): Promise<string> {
   ].join("\n");
 }
 
+/** Numa empresa com mais gente, ninguém vê a vida pessoal do outro. */
+const minhas = (c: Trabalho, q: Qualquer) => c.pessoa ? q.eq("fone", c.pessoa.fone) : q;
 const abertos = async (c: Trabalho): Promise<Qualquer[]> => {
-  const { data, error } = await c.db.from("pessoal_itens").select("*").eq("empresa_id", c.empresa.id).eq("estado", "aberto").order("quando", { ascending: true }).limit(1000);
+  const { data, error } = await minhas(c, c.db.from("pessoal_itens").select("*").eq("empresa_id", c.empresa.id).eq("estado", "aberto")).order("quando", { ascending: true }).limit(1000);
   if (error) throw error;
   return (data ?? []) as Qualquer[];
 };
 const itensDeLista = async (c: Trabalho): Promise<Qualquer[]> => {
-  const { data, error } = await c.db.from("pessoal_listas").select("id, lista, item, feito_em").eq("empresa_id", c.empresa.id).is("feito_em", null).order("criado_em", { ascending: true }).limit(1000);
+  const { data, error } = await minhas(c, c.db.from("pessoal_listas").select("id, lista, item, feito_em").eq("empresa_id", c.empresa.id).is("feito_em", null)).order("criado_em", { ascending: true }).limit(1000);
   if (error) throw error;
   return (data ?? []) as Qualquer[];
 };
@@ -158,7 +162,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       };
       const { error } = antigo
         ? await c.db.from("pessoal_itens").update(linha).eq("id", antigo.id)
-        : await c.db.from("pessoal_itens").insert({ empresa_id: c.empresa.id, conversa_id: c.conversa.id, estado: "aberto", seguinte: false, ...linha });
+        : await c.db.from("pessoal_itens").insert({ empresa_id: c.empresa.id, fone: c.pessoa?.fone ?? null, conversa_id: c.conversa.id, estado: "aberto", seguinte: false, ...linha });
       if (error) throw error;
       return { ok: true, feito: antigo ? "Alterado" : "Anotado", ...mostrar({ ...linha, id: undefined }), ...(tipo === "conta" ? { repetição: repetir ?? "nenhuma. Se é conta de todo mês, use alterar com repetir mensal" } : {}), ...(bloqueado ? { aviso: bloqueado } : {}) };
     }
@@ -199,7 +203,7 @@ async function executar(c: Trabalho, r: Resposta, nome: string, bruto: Qualquer)
       if (riscados.length) await conferir(c.db.from("pessoal_listas").update({ feito_em: new Date().toISOString() }).in("id", riscados.map((i: Qualquer) => i.id)));
       if (tirados.length) await conferir(c.db.from("pessoal_listas").delete().in("id", tirados.map((i: Qualquer) => i.id)));
       // Um por vez, na ordem em que ele falou
-      for (const [k, item] of novos.entries()) await conferir(c.db.from("pessoal_listas").insert({ empresa_id: c.empresa.id, lista: nomeL, item, feito_em: null, criado_em: new Date(Date.now() + k).toISOString() }));
+      for (const [k, item] of novos.entries()) await conferir(c.db.from("pessoal_listas").insert({ empresa_id: c.empresa.id, fone: c.pessoa?.fone ?? null, lista: nomeL, item, feito_em: null, criado_em: new Date(Date.now() + k).toISOString() }));
       return { ok: true, lista: nomeL, ficou_assim: [...itens.map((i) => i.item), ...novos], ...(nao.length ? { nao_achei: nao } : {}) };
     }
   }

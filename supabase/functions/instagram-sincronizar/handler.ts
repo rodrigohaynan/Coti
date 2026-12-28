@@ -63,7 +63,7 @@ async function completarFichas(db: SupabaseClient) {
     .lt("ultima_entrada_em", new Date(Date.now() - 3 * MINUTO).toISOString());
   if (error) throw error;
   const pendentes = ((data ?? []) as Qualquer[]).filter((k) =>
-    k.fluxo_estado?.ia && iaLigada(k.empresas) && (!k.ficha_lida_em || Date.parse(k.ficha_lida_em) < Date.parse(k.ultima_entrada_em))
+    k.empresas?.segmento === "imobiliario" && k.fluxo_estado?.ia && iaLigada(k.empresas) && (!k.ficha_lida_em || Date.parse(k.ficha_lida_em) < Date.parse(k.ultima_entrada_em))
   ).slice(0, 3);
   await Promise.all(pendentes.map(async (k) => {
     const c = { db, empresa: k.empresas, contato: k.contatos, conversaId: k.id };

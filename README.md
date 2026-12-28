@@ -102,6 +102,21 @@ deno task painel   # regenera painel/motor.js e painel/modelos.json após mudar 
 - Convite de membros da equipe pelo painel, horário de atendimento e mensagem fora do expediente.
 - Lembretes por modelo de utilidade (visitas, audiências, prazos).
 
+## Assistentes por tipo de empresa
+
+O segmento da empresa decide quem atende (`_shared/segmentos.ts`):
+
+| Segmento | Atende o cliente | Secretária da equipe |
+| --- | --- | --- |
+| `imobiliario` | `agente.ts` | `secretaria.ts` |
+| `juridico` | `juridico.ts`: acolhe, anota o caso, marca consulta, avisa urgência. Não orienta, não promete, não puxa conversa parada (OAB) | `equipe.ts` |
+| `geral` | `vendas.ts`: dúvidas, orçamento, pedido | `equipe.ts` |
+
+- **Quem comanda:** tabela `assistente_pessoas`. Cada telefone tem uma função: `negocio` ou `pessoal` (`pessoal.ts`). O que é pessoal é separado por telefone.
+- **Sistema da empresa:** tabela `conectores` e `_shared/conector.ts`. O contrato está em [docs/conector.md](docs/conector.md).
+- **Liberar a IA:** ela usa a chave de quem opera o sistema. Quem está em `operadores` ativa pela aba Assistente.
+- **Painel:** abas Assistente e Agenda em `painel/assistente.js`.
+
 ## Robô com IA (imobiliário)
 
 Com o segredo `ANTHROPIC_API_KEY` no Supabase, o robô das empresas do segmento imobiliário conversa em
