@@ -254,11 +254,12 @@ export const hora = (h: unknown) => {
 const clientesDe = async (c: Trabalho): Promise<Qualquer[]> => {
   const [{ data, error }, { data: ks }] = await Promise.all([
     c.db.from("crm_clientes").select("id, nome, telefone, etapa, dados, contato_id").eq("empresa_id", c.empresa.id).limit(2000),
-    c.db.from("contatos").select("id, cliente_id").eq("empresa_id", c.empresa.id).limit(2000),
+    c.db.from("contatos").select("id, cliente_id, interno").eq("empresa_id", c.empresa.id).limit(2000),
   ]);
   if (error) throw error;
   // A mesma pessoa no WhatsApp e no Instagram: uma ficha, dois contatos
-  return ((data ?? []) as Qualquer[]).map((x) => ({
+  const internos = new Set(((ks ?? []) as Qualquer[]).filter((k) => k.interno).map((k) => k.id)); // perfis do próprio corretor
+  return ((data ?? []) as Qualquer[]).filter((x) => !internos.has(x.contato_id)).map((x) => ({
     ...x, contatos: [...new Set([x.contato_id, ...((ks ?? []) as Qualquer[]).filter((k) => k.cliente_id === x.id).map((k) => k.id)].filter(Boolean))],
   }));
 };
