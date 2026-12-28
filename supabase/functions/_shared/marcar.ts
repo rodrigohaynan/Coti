@@ -43,23 +43,21 @@ export const FORMULARIO = {
   }],
 };
 
-/** Id do formulário deste número. Cria no primeiro uso; se a Meta recusar, só tenta de novo depois de um dia. */
-async function formularioDe(db: SupabaseClient, canalId: string, token: string): Promise<{ id: string; modo: string } | null> {
+/** Id do formulário deste número. Cria no primeiro uso; se a Meta recusar (empresa não verificada), só tenta de novo depois de três dias. */
+async function formularioDe(db: SupabaseClient, canalId: string, token: string): Promise<string | null> {
   const { data: canal } = await db.from("canais_whatsapp").select("id, waba_id, fluxo_lista").eq("id", canalId).maybeSingle();
   const f = (canal as Qualquer)?.fluxo_lista;
-  // Em modo de teste, uma vez por dia confere se a Meta já deixa publicar
-  const recente = f?.em && Date.now() - Date.parse(f.em) < DIA;
-  if (f?.id && (f.modo === "published" || recente)) return f;
-  if (!canal || recente) return null;
+  if (f?.id) return f.id;
+  if (!canal || (f?.em && Date.now() - Date.parse(f.em) < 3 * DIA)) return null;
   let novo: Qualquer;
   try {
-    novo = { ...(await criarFluxo((canal as Qualquer).waba_id, token, "cotidiana_lista_de_marcar", FORMULARIO)), em: new Date().toISOString() };
+    novo = { id: await criarFluxo((canal as Qualquer).waba_id, token, "cotidiana_lista_de_marcar", FORMULARIO) };
   } catch (e) {
     console.error("formulário da lista", e);
     novo = { erro: String((e as Error)?.message ?? e).slice(0, 500), em: new Date().toISOString() };
   }
   await db.from("canais_whatsapp").update({ fluxo_lista: novo }).eq("id", canalId);
-  return novo.id ? novo : null;
+  return novo.id ?? null;
 }
 
 export interface ItemDaLista {
@@ -81,10 +79,11 @@ export async function mandarLista(
       ...base,
       interactive: {
         type: "flow", body: { text: texto },
-        action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `lista:${crypto.randomUUID()}`, flow_id: form.id, mode: form.modo, flow_cta: "Marcar itens", flow_action: "navigate", flow_action_payload: { screen: "LISTA", data: { titulo: corta(o.lista, 60), itens } } } },
+        action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `lista:${crypto.randomUUID()}`, flow_id: form, flow_cta: "Marcar itens", flow_action: "navigate", flow_action_payload: { screen: "LISTA", data: { titulo: corta(o.lista, 60), itens } } } },
       },
     }, historico, "interactive");
     if (foi) return "marcar";
+    await db.from("canais_whatsapp").update({ fluxo_lista: { erro: "A Meta recusou o envio.", em: new Date().toISOString() } }).eq("id", o.canalId);
   }
   const foi = await o.enviar({
     ...base,
