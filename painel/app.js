@@ -21,8 +21,7 @@ const ETAPAS = {
   ],
   geral: [["novo", "Novo"], ["atendimento", "Em atendimento"], ["concluido", "Concluído"], ["perdido", "Perdido"]],
 };
-const STATUS = { bot: "Robô", aguardando: "Na fila", humano: "Em atendimento", encerrada: "Encerrada" };
-const FILTROS = [["aguardando", "Na fila"], ["humano", "Em atendimento"], ["bot", "Com o robô"], ["todas", "Todas"], ["encerrada", "Encerradas"]];
+const FILTROS = [["todas", "Todas"], ["aguardando", "Na fila"], ["humano", "Com você"], ["bot", "Com a assistente"], ["encerrada", "Encerradas"]];
 
 const st = {
   sessao: null,
@@ -96,7 +95,7 @@ function modal(titulo, conteudo, aoFechar) {
   const fundo = el("div", { class: "modal-fundo", onclick: (e) => e.target === fundo && fechar() });
   const fechar = () => { fundo.remove(); aoFechar?.(); };
   fundo.append(el("div", { class: "modal", role: "dialog", "aria-label": titulo },
-    el("div", { class: "modal-topo" }, el("h3", {}, titulo), el("button", { class: "fechar", "aria-label": "Fechar", onclick: fechar }, ic("fechar"))),
+    el("div", { class: "modal-topo" }, el("h3", {}, titulo), el("button", { class: "icone-solto fechar", "aria-label": "Fechar", onclick: fechar }, ic("fechar"))),
     conteudo));
   document.body.append(fundo);
   return fechar;
@@ -147,9 +146,9 @@ function telaLogin() {
     if (criar && !data.session) avisar("Conta criada! Confirme pelo link enviado ao seu e-mail.");
   };
   raiz.replaceChildren(el("div", { class: "tela-login" },
-    el("form", { class: "cartao", onsubmit: (e) => { e.preventDefault(); entrar(false); } },
+    el("form", { onsubmit: (e) => { e.preventDefault(); entrar(false); } },
       el("div", { class: "logo", style: "margin-bottom:.3rem" }, "Cotidiana ", el("span", {}, "Atende")),
-      el("p", { class: "muted", style: "margin:0 0 1.2rem" }, "Sua equipe e sua assistente no mesmo WhatsApp."),
+      el("p", { class: "muted", style: "margin:0 0 1.8rem" }, "Sua equipe e sua assistente no mesmo WhatsApp."),
       el("div", { class: "campo" }, el("label", {}, "E-mail"), email),
       el("div", { class: "campo" }, el("label", {}, "Senha"), senha),
       el("div", { class: "linha" },
@@ -165,7 +164,6 @@ function telaNovaEmpresa(outra = false) {
     el("option", { value: "geral" }, "Comércio e serviços: outras empresas"));
   raiz.replaceChildren(el("div", { class: "tela-login" },
     el("form", {
-      class: "cartao",
       onsubmit: async (e) => {
         e.preventDefault();
         const { data: nova, error } = await sb.rpc("criar_empresa", { p_nome: nome.value.trim(), p_segmento: seg.value });
@@ -241,14 +239,13 @@ function desenhar() {
   if (!abas.some(([id]) => id === st.aba)) st.aba = "conversas";
   raiz.replaceChildren(el("div", { class: "app" },
     el("header", { class: "topo" },
-      el("button", { class: "troca-empresa", "aria-haspopup": "dialog", onclick: escolherEmpresa },
-        el("span", { class: "marca", "aria-hidden": "true" }, ic("chat")),
-        el("span", { class: "cresce" }, el("b", {}, st.empresa.nome), el("small", {}, "Cotidiana Atende")),
-        ic("abaixo")),
+      el("div", { class: "titulo" }, el("h1", { id: "titulo" }, abas.find(([id]) => id === st.aba)[2]),
+        el("button", { class: "empresa", "aria-haspopup": "dialog", "aria-label": `Empresa: ${st.empresa.nome}. Trocar`, onclick: escolherEmpresa }, el("span", {}, st.empresa.nome), ic("abaixo"))),
+      el("span", { id: "acao" }),
       el("button", { class: "conta", "aria-label": `Sua conta: ${emailDaConta()}`, title: emailDaConta(), onclick: () => modal("Sua conta", conteudoDaConta()) }, (emailDaConta()[0] ?? "?").toUpperCase())),
     el("nav", { class: "abas" }, abas.map(([id, icone, rotulo, n]) =>
       el("button", { class: st.aba === id ? "ativa" : "", "aria-current": st.aba === id ? "page" : null, onclick: () => { st.aba = id; desenhar(); } },
-        el("span", { class: "icone" }, ic(icone)), rotulo, id === "conversas" ? el("span", { class: "badge" }, n || "") : null))),
+        ic(icone), rotulo, id === "conversas" ? el("span", { class: "badge" }, n || "") : null))),
     el("main", { id: "conteudo" })));
   // no celular as abas ficam embaixo
   if (matchMedia("(max-width: 899px)").matches) raiz.firstChild.append(raiz.querySelector(".abas"));
@@ -258,6 +255,20 @@ function desenhar() {
     assistente: () => assistente.pagina(document.getElementById("conteudo")), agenda: () => assistente.paginaAgenda(document.getElementById("conteudo")),
   })[st.aba]();
 }
+
+/** Botão da tela, no canto do topo. */
+function acaoDoTopo(rotulo, fazer) {
+  document.getElementById("acao")?.replaceChildren(el("button", { class: "icone-solto", "aria-label": rotulo, title: rotulo, onclick: fazer }, ic("novo")));
+}
+const linha = ({ icone, foto, titulo, detalhe, lado, abrir, apagado }) =>
+  el(abrir ? "button" : "div", { class: "item" + (apagado ? " apagado" : ""), onclick: abrir },
+    foto ? el("img", { src: foto, alt: "", loading: "lazy" }) : icone ? ic(icone) : null,
+    el("span", { class: "cresce" }, el("b", {}, titulo), detalhe ? el("small", {}, detalhe) : null),
+    lado ?? null, abrir ? ic("seta") : null);
+const secao = (titulo, ...linhas) => el("section", { class: "secao" }, titulo ? el("h2", {}, titulo) : null, linhas.flat().filter(Boolean));
+const ponto = (tipo) => el("span", { class: "ponto " + tipo });
+/** No celular, a conversa ocupa a tela toda. */
+const telaCheia = (sim) => document.querySelector(".app")?.classList.toggle("no-chat", sim);
 
 // ---------------------------------------------------------------------
 // Conversas
@@ -289,6 +300,7 @@ function paginaConversas() {
       el("section", { class: "lista", id: "lista" }),
       el("section", { class: "chat", id: "chat" })),
   );
+  telaCheia(!!st.atual);
   desenharLista();
   desenharChat();
 }
@@ -303,18 +315,18 @@ function desenharLista() {
     el("div", { class: "filtros" }, FILTROS.map(([id, rotulo]) => {
       const n = id === "todas" ? 0 : st.conversas.filter((c) => c.status === id).length;
       return el("button", { class: st.filtro === id ? "ativo" : "", onclick: () => { st.filtro = id; desenharLista(); } },
-        rotulo, n && id !== "encerrada" ? ` (${n})` : "");
+        rotulo, n && id === "aguardando" ? ` ${n}` : "");
     })),
     ...(visiveis.length
       ? visiveis.map((c) =>
-        el("div", { class: "item-conversa" + (st.atual?.id === c.id ? " atual" : ""), onclick: () => abrirConversa(c) },
+        el("div", { class: "item-conversa" + (st.atual?.id === c.id ? " atual" : "") + (c.nao_lidas ? " nova" : ""), onclick: () => abrirConversa(c) },
           el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
           el("div", { style: "min-width:0" },
             el("div", { class: "nome" }, nomeContato(c)),
             el("div", { class: "previa" }, c.ultima_mensagem ?? "")),
           el("div", { class: "lado" },
             quando(c.ultima_mensagem_em),
-            c.nao_lidas ? el("span", { class: "badge" }, c.nao_lidas) : el("span", { class: `pill ${c.status}` }, STATUS[c.status]))))
+            c.nao_lidas ? el("span", { class: "badge" }, c.nao_lidas) : c.status === "aguardando" && st.filtro !== "aguardando" ? el("span", { class: "ponto espera", title: "Na fila" }) : null)))
       : [el("div", { class: "vazio" }, ic("chat"), st.conversas.length ? "Nada por aqui neste filtro." : "Nenhuma conversa ainda. Quando alguém mandar mensagem no seu WhatsApp, ela aparece aqui.")]),
   );
 }
@@ -323,6 +335,7 @@ async function abrirConversa(c) {
   st.atual = c;
   st.mensagens = [];
   document.getElementById("conversas")?.classList.add("com-chat");
+  telaCheia(true);
   desenharLista();
   desenharChat();
   const { data } = await sb.from("mensagens").select("*").eq("conversa_id", c.id).order("criado_em").limit(500);
@@ -366,21 +379,21 @@ function desenharTopoChat() {
   };
   topo.replaceChildren(...[
     el("button", {
-      class: "voltar", "aria-label": "Voltar", onclick: () => {
+      class: "voltar icone-solto", "aria-label": "Voltar", onclick: () => {
         st.atual = null;
         document.getElementById("conversas").classList.remove("com-chat");
+        telaCheia(false);
         desenharLista();
       },
     }, ic("voltar")),
     el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
     el("div", { class: "quem" },
       el("b", {}, nomeContato(c)),
-      el("span", { class: "muted fone" }, formatarFone(c.contatos?.wa_id)), " ",
-      el("span", { class: `pill ${c.status}` }, STATUS[c.status])),
+      el("small", {}, ponto({ aguardando: "espera", humano: "ok" }[c.status] ?? ""), { bot: "Com a assistente", aguardando: "Esperando você", humano: "Com você", encerrada: "Encerrada" }[c.status])),
     c.status !== "humano" && c.status !== "encerrada"
       ? el("button", { class: "btn peq", onclick: () => mudar({ status: "humano", atribuida_a: st.sessao.user.id }, "Você assumiu a conversa") }, "Assumir")
       : null,
-    c.status !== "encerrada" ? el("button", { class: "btn sec peq icone", "aria-label": "Mais opções", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); menuDaConversa(topo, c, mudar); } }, ic("mais")) : null,
+    c.status !== "encerrada" ? el("button", { class: "icone-solto", "aria-label": "Mais opções", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); menuDaConversa(topo, c, mudar); } }, ic("mais")) : null,
   ].filter(Boolean));
 }
 
@@ -398,6 +411,7 @@ function menuDaConversa(topo, c, mudar) {
     desenharLista();
   };
   const m = el("div", { class: "menu", role: "menu" },
+    /^\d+$/.test(c.contatos?.wa_id ?? "") ? el("button", { role: "menuitem", onclick: async () => { await navigator.clipboard.writeText(formatarFone(c.contatos.wa_id)); avisar("Telefone copiado"); } }, `Copiar ${formatarFone(c.contatos.wa_id)}`) : null,
     c.status !== "bot" ? el("button", { role: "menuitem", onclick: devolver }, comIA ? "Devolver à assistente" : "Devolver ao robô") : null,
     el("button", { role: "menuitem", class: "perigo", onclick: () => confirm("Encerrar esta conversa?") && mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar conversa"));
   topo.append(m);
@@ -441,7 +455,7 @@ function desenharMensagens(rolar) {
       diaAnterior = dia;
     }
     const temMidia = m.direcao === "entrada" && m.conteudo?.midia_id;
-    const rotulos = { image: "📷 Ver imagem", audio: "🎤 Ouvir áudio", video: "🎬 Ver vídeo", document: "📄 Abrir documento", sticker: "Ver figurinha" };
+    const rotulos = { image: "Ver imagem", audio: "Ouvir áudio", video: "Ver vídeo", document: "Abrir documento", sticker: "Ver figurinha" };
     const check = m.direcao === "saida"
       ? el("span", { class: m.status === "lida" ? "lida" : m.status === "falhou" ? "falhou" : "", title: m.erro ?? "" },
         { pendente: " ·", enviada: " ✓", entregue: " ✓✓", lida: " ✓✓", falhou: " ⚠ falhou" }[m.status] ?? "")
@@ -450,7 +464,7 @@ function desenharMensagens(rolar) {
     itens.push(el("div", { class: `bolha ${m.direcao}${m.autor === "bot" ? " bot" : ""}` },
       btnMidia,
       m.texto ?? (temMidia ? "" : `[${m.tipo}]`),
-      el("div", { class: "meta" }, m.autor === "bot" ? "🤖 " : "", hora(m.criado_em), check)));
+      el("div", { class: "meta" }, hora(m.criado_em), check)));
   }
   area.replaceChildren(...itens);
   if (rolar) area.scrollTop = area.scrollHeight;
@@ -528,7 +542,7 @@ function desenharCompositor() {
     }
   });
   const btnImovel = segmento() === "imobiliario" && st.imoveis.length
-    ? el("button", { class: "btn sec icone", title: "Enviar ficha de imóvel", "aria-label": "Enviar ficha de imóvel", onclick: escolherImovelParaEnviar }, ic("casa"))
+    ? el("button", { class: "icone-solto", title: "Enviar ficha de imóvel", "aria-label": "Enviar ficha de imóvel", onclick: escolherImovelParaEnviar }, ic("casa"))
     : null;
   comp.replaceChildren(sugestoes, el("div", { class: "linha" }, btnImovel, caixa, el("button", { class: "btn icone", "aria-label": "Enviar", onclick: enviarTexto }, ic("enviar"))));
 }
@@ -565,41 +579,35 @@ async function paginaLeads() {
   const legivel = (k) => rotuloCampo[k] ?? (k.replace(/^fin_/, "").replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()));
   const linhasDe = (d) => Object.entries(d ?? {}).filter(([k, v]) => v && !["nome", "urgente"].includes(k) && !/_(qual|opcao)$/.test(k))
     .sort(([a], [b]) => (ordem.indexOf(a) + 1 || 99) - (ordem.indexOf(b) + 1 || 99));
-  const pares = (ls) => ls.flatMap(([k, v]) => [el("div", {}, el("dt", {}, legivel(k)), el("dd", {}, String(v)))]);
-
-  const card = (l) => el("div", { class: "lead" + (l.dados?.urgente ? " urgente" : "") },
-    el("b", { class: "titulo" }, l.dados?.nome_completo || l.contatos?.nome || formatarFone(l.contatos?.wa_id), " ", l.dados?.urgente ? el("span", { class: "pill erro" }, "Urgente") : null),
-    el("div", { class: "muted" }, new Date(l.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }), l.origem === "anuncio" ? " · anúncio" : ""),
-    el("dl", {}, pares(linhasDe(l.dados).slice(0, 4))),
-    linhasDe(l.dados).length > 4 ? el("details", {}, el("summary", { class: "muted", style: "cursor:pointer;margin-bottom:.6rem" }, "Ver tudo"), el("dl", {}, pares(linhasDe(l.dados).slice(4)))) : null,
-    el("select", {
-      "aria-label": "Etapa",
+  const nomeDe = (l) => l.dados?.nome_completo || l.contatos?.nome || formatarFone(l.contatos?.wa_id);
+  const abrir = (l) => {
+    const c = st.conversas.find((x) => x.id === l.conversa_id);
+    const etapa = el("select", {
       onchange: async (e) => {
         const { error } = await sb.from("leads").update({ etapa: e.target.value }).eq("id", l.id);
-        if (error) return avisar(error.message, true);
+        if (error) return avisar("Não consegui mudar a etapa.", true);
+        avisar("Etapa atualizada");
         paginaLeads();
       },
-    }, etapas.map(([id, r]) => el("option", { value: id, selected: l.etapa === id }, r))),
-    l.conversa_id
-      ? el("button", {
-        class: "btn sec peq", style: "margin-top:.5rem;width:100%", onclick: () => {
-          const c = st.conversas.find((x) => x.id === l.conversa_id);
-          st.aba = "conversas";
-          st.filtro = c?.status === "encerrada" ? "encerrada" : (c ? (c.status === "bot" ? "bot" : c.status) : "todas");
-          desenhar();
-          if (c) abrirConversa(c);
-        },
-      }, "Abrir conversa")
-      : null);
-
-  cont.replaceChildren(el("div", { class: "pagina" },
-    el("h2", {}, { juridico: "Casos", geral: "Pedidos e contatos" }[segmento()] ?? "Funil de leads"),
-    (data ?? []).length
-      ? el("div", { class: "funil" }, etapas.map(([id, rotulo]) => {
-        const itens = data.filter((l) => l.etapa === id || (id === "novo" && !etapas.some(([e]) => e === l.etapa)));
-        return el("div", { class: "coluna" + (itens.length ? "" : " vazia") }, el("h3", {}, rotulo, el("span", {}, itens.length)), itens.map(card));
-      }))
-      : el("div", { class: "cartao vazio" }, { juridico: "Os casos aparecem aqui assim que a pessoa conta o assunto.", geral: "Os pedidos e contatos aparecem aqui conforme a assistente atende." }[segmento()] ?? "Os leads aparecem aqui conforme o atendimento avança.")));
+    }, etapas.map(([id, r]) => el("option", { value: id, selected: l.etapa === id }, r)));
+    const fechar = modal(nomeDe(l), el("div", {},
+      l.dados?.urgente ? el("p", { class: "nota erro" }, "Urgente") : null,
+      el("div", { class: "campo" }, el("label", {}, "Etapa"), etapa),
+      el("dl", { class: "ficha" }, linhasDe(l.dados).map(([k, v]) => el("div", {}, el("dt", {}, legivel(k)), el("dd", {}, String(v)))),
+        el("div", {}, el("dt", {}, "Chegou"), el("dd", {}, new Date(l.criado_em).toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" }), l.origem === "anuncio" ? ", por anúncio" : ""))),
+      c ? el("button", { class: "btn largo", onclick: () => { fechar(); st.aba = "conversas"; st.filtro = c.status === "encerrada" ? "encerrada" : "todas"; desenhar(); abrirConversa(c); } }, "Abrir conversa") : null));
+  };
+  const resumo = (l) => l.dados?.resumo || l.dados?.pedido || linhasDe(l.dados).filter(([k]) => k !== "nome_completo").slice(0, 2).map(([, v]) => String(v)).join(", ");
+  const titulo = { juridico: "Casos", geral: "Pedidos" }[segmento()] ?? "Leads";
+  if (!(data ?? []).length) {
+    return cont.replaceChildren(el("div", { class: "pagina" }, el("div", { class: "vazio" }, ic(segmento() === "juridico" ? "casos" : "leads"),
+      { juridico: "Os casos aparecem aqui assim que a pessoa conta o assunto.", geral: "Os pedidos e contatos aparecem aqui conforme a assistente atende." }[segmento()] ?? "Os interessados aparecem aqui conforme o atendimento avança.")));
+  }
+  cont.replaceChildren(el("div", { class: "pagina larga", "aria-label": titulo }, el("div", { class: "funil" }, etapas.map(([id, rotulo]) => {
+    const itens = data.filter((l) => l.etapa === id || (id === "novo" && !etapas.some(([e]) => e === l.etapa)));
+    return el("section", { class: "coluna" + (itens.length ? "" : " vazia") }, el("h2", {}, rotulo, itens.length ? ` ${itens.length}` : ""), itens.map((l) =>
+      linha({ titulo: nomeDe(l), detalhe: resumo(l).slice(0, 110), lado: el("small", { style: "white-space:nowrap" }, l.dados?.urgente ? ponto("erro") : null, quando(l.criado_em)), abrir: () => abrir(l) })));
+  }))));
 }
 
 // ---------------------------------------------------------------------
@@ -615,27 +623,20 @@ function linkWhatsApp(imovel) {
 
 function paginaImoveis() {
   const cont = document.getElementById("conteudo");
-  const copiar = async (i) => {
-    const link = linkWhatsApp(i);
-    if (!link) return avisar("Conecte um número de WhatsApp em Ajustes primeiro", true);
-    await navigator.clipboard.writeText(link);
-    avisar("Link copiado! Cole na bio, no post ou no story.");
-  };
-  cont.replaceChildren(el("div", { class: "pagina" },
-    el("div", { class: "linha", style: "justify-content:space-between;margin-bottom:1rem" },
-      el("h2", { style: "margin:0" }, "Imóveis"),
-      el("button", { class: "btn", onclick: () => formImovel() }, ic("novo"), "Novo imóvel")),
-    el("p", { class: "muted" }, "Quando o cliente manda “cód. 123” no WhatsApp, o robô responde na hora com a ficha e a foto. Use o botão de link para copiar o endereço pronto para o Instagram."),
-    st.imoveis.length
-      ? el("div", { class: "cartao", style: "overflow-x:auto" }, el("table", { class: "tabela" },
-        el("thead", {}, el("tr", {}, ["Cód.", "Imóvel", ""].map((h) => el("th", {}, h)))),
-        el("tbody", {}, st.imoveis.map((i) => el("tr", { class: i.ativo ? "" : "inativo" },
-          el("td", {}, el("b", {}, i.codigo)),
-          el("td", {}, i.titulo, el("div", { class: "muted" }, [i.tipo, i.bairro, i.cidade].filter(Boolean).join(" · ")), i.valor ? el("b", {}, moeda(i.valor), i.finalidade === "aluguel" ? "/mês" : "") : null),
-          el("td", { style: "white-space:nowrap;text-align:right" },
-            el("button", { class: "btn sec peq", title: "Copiar link do WhatsApp", "aria-label": "Copiar link do WhatsApp", onclick: () => copiar(i) }, ic("link")), " ",
-            el("button", { class: "btn sec peq", onclick: () => formImovel(i) }, "Editar")))))))
-      : el("div", { class: "cartao vazio" }, "Nenhum imóvel cadastrado ainda.")));
+  acaoDoTopo("Novo imóvel", () => formImovel());
+  cont.replaceChildren(el("div", { class: "pagina" }, st.imoveis.length
+    ? el("div", {}, st.imoveis.map((i) => linha({
+      foto: i.foto_url, icone: "casa", titulo: i.titulo, apagado: !i.ativo,
+      detalhe: [`Cód. ${i.codigo}`, moeda(i.valor) + (i.valor && i.finalidade === "aluguel" ? " por mês" : ""), i.ativo ? "" : "indisponível"].filter(Boolean).join(", "),
+      abrir: () => formImovel(i),
+    })))
+    : el("div", { class: "vazio" }, ic("casa"), el("p", {}, "Nenhum imóvel ainda."), el("button", { class: "btn", onclick: () => formImovel() }, "Cadastrar o primeiro"))));
+}
+async function copiarLink(i) {
+  const link = linkWhatsApp(i);
+  if (!link) return avisar("Conecte um número de WhatsApp em Ajustes primeiro", true);
+  await navigator.clipboard.writeText(link);
+  avisar("Link copiado. Cole na bio, no post ou no story.");
 }
 
 // Reduz a foto (máx. 1600px, JPEG) e envia para o Storage. Devolve o link público.
@@ -659,7 +660,7 @@ function formImovel(i = {}) {
     titulo: el("input", { value: i.titulo ?? "", required: true, placeholder: "Casa 3 quartos no Tiradentes" }),
     finalidade: el("select", {}, el("option", { value: "venda", selected: i.finalidade !== "aluguel" }, "Venda"), el("option", { value: "aluguel", selected: i.finalidade === "aluguel" }, "Aluguel")),
     tipo: el("input", { value: i.tipo ?? "", placeholder: "Casa, Apartamento…" }),
-    condicao: el("select", {}, el("option", { value: "" }, "—"),
+    condicao: el("select", {}, el("option", { value: "" }, "Não informado"),
       ...[["novo", "Novo / pronto"], ["usado", "Usado"], ["planta", "Na planta"]].map(([v, r]) => el("option", { value: v, selected: i.condicao === v }, r))),
     uf: el("input", { value: i.uf ?? "MS", maxlength: 2, placeholder: "MS", style: "text-transform:uppercase" }),
     bairro: el("input", { value: i.bairro ?? "" }),
@@ -678,7 +679,7 @@ function formImovel(i = {}) {
   if (i.foto_url) previa.src = i.foto_url;
   campos.foto_url.addEventListener("input", () => { previa.src = campos.foto_url.value; previa.style.display = campos.foto_url.value ? "block" : "none"; });
   const seletor = el("input", { type: "file", accept: "image/*", style: "display:none" });
-  const btnFoto = el("button", { type: "button", class: "btn sec", onclick: () => seletor.click() }, "📷 Enviar foto do celular");
+  const btnFoto = el("button", { type: "button", class: "btn sec", onclick: () => seletor.click() }, "Enviar foto do celular");
   seletor.addEventListener("change", async () => {
     const arq = seletor.files?.[0];
     if (!arq) return;
@@ -692,7 +693,7 @@ function formImovel(i = {}) {
       avisar("Não foi possível enviar a foto: " + (e.message || e), true);
     } finally {
       btnFoto.disabled = false;
-      btnFoto.textContent = "📷 Enviar foto do celular";
+      btnFoto.textContent = "Enviar foto do celular";
       seletor.value = "";
     }
   });
@@ -730,42 +731,35 @@ function formImovel(i = {}) {
       paginaImoveis();
     },
   },
-  el("div", { class: "grade2" }, campo("codigo"), campo("finalidade")),
+  el("div", { class: "duplo" }, campo("codigo"), campo("finalidade")),
   campo("titulo"),
-  el("div", { class: "grade2" }, campo("tipo"), campo("condicao"), campo("valor"), campo("quartos"), campo("bairro"), campo("area_m2"), campo("cidade"), campo("uf")),
+  el("div", { class: "duplo" }, campo("tipo"), campo("condicao"), campo("valor"), campo("quartos"), campo("bairro"), campo("area_m2"), campo("cidade"), campo("uf")),
   blocoFoto, campo("link"), campo("descricao"), campo("ativo"),
-  el("button", { class: "btn", type: "submit" }, "Salvar"));
+  el("button", { class: "btn largo", type: "submit" }, "Salvar"),
+  i.id ? el("button", { class: "btn sec largo", type: "button", style: "margin-top:.6rem", onclick: () => copiarLink(i) }, ic("link"), "Copiar link do WhatsApp") : null);
   const fechar = modal(i.id ? `Editar imóvel ${i.codigo}` : "Novo imóvel", form);
 }
 
 // ---------------------------------------------------------------------
 // Ajustes
 // ---------------------------------------------------------------------
-const linhaDeAjuste = ({ icone, titulo, detalhe, lado, abrir }) =>
-  el(abrir ? "button" : "div", { class: "ajuste", onclick: abrir },
-    el("span", { class: "quadro" }, ic(icone)),
-    el("span", { class: "cresce" }, el("b", {}, titulo), detalhe ? el("small", {}, detalhe) : null),
-    lado ?? null, abrir ? ic("seta") : null);
-const grupo = (titulo, linhas) => el("section", { class: "grupo" }, el("h3", {}, titulo), el("div", { class: "caixa" }, linhas.filter(Boolean)));
-
 function escolherEmpresa() {
   const fechar = modal("Suas empresas", el("div", {},
-    el("div", { class: "caixa solta" }, st.empresas.map((e) => el("button", { class: "ajuste", "aria-current": e.id === st.empresa.id ? "true" : null, onclick: () => { fechar(); if (e.id !== st.empresa.id) trocarEmpresa(e.id); } },
-      el("span", { class: "quadro" }, ic({ imobiliario: "casa", juridico: "casos" }[e.segmento] ?? "empresa")),
-      el("span", { class: "cresce" }, el("b", {}, e.nome), el("small", {}, `${NEGOCIOS[e.segmento] ?? ""}, ${(PAPEIS[e.papel] ?? "").toLowerCase()}`)),
-      e.id === st.empresa.id ? el("span", { class: "pill ok" }, "Aberta") : null))),
-    el("button", { class: "btn sec largo", onclick: () => { fechar(); telaNovaEmpresa(true); } }, ic("novo"), "Cadastrar outra empresa")));
+    st.empresas.map((e) => linha({
+      icone: { imobiliario: "casa", juridico: "casos" }[e.segmento] ?? "empresa", titulo: e.nome,
+      detalhe: e.id === st.empresa.id ? "Aberta agora" : NEGOCIOS[e.segmento], abrir: () => { fechar(); if (e.id !== st.empresa.id) trocarEmpresa(e.id); },
+    })),
+    linha({ icone: "novo", titulo: "Cadastrar outra empresa", abrir: () => { fechar(); telaNovaEmpresa(true); } })));
 }
 
-function conteudoDaConta() {
-  return el("div", {},
-    el("div", { class: "perfil" },
-      el("span", { class: "conta grande", "aria-hidden": "true" }, (emailDaConta()[0] ?? "?").toUpperCase()),
-      el("div", { class: "cresce" }, el("small", {}, "Você entrou com"), el("b", {}, emailDaConta()), el("small", {}, `${PAPEIS[papel()] ?? ""} de ${st.empresa.nome}`))),
-    el("div", { class: "duplo" },
-      el("button", { class: "btn sec", onclick: trocarSenha }, ic("cadeado"), "Trocar senha"),
-      el("button", { class: "btn sec", onclick: () => confirm("Sair da sua conta neste aparelho?") && sb.auth.signOut() }, ic("sair"), "Sair")));
-}
+const perfil = () => el("div", { class: "perfil" },
+  el("span", { class: "conta grande", "aria-hidden": "true" }, (emailDaConta()[0] ?? "?").toUpperCase()),
+  el("div", { class: "cresce" }, el("b", {}, emailDaConta()), el("small", {}, `${PAPEIS[papel()] ?? ""} de ${st.empresa.nome}`)));
+const linhasDaConta = () => [
+  linha({ icone: "cadeado", titulo: "Trocar senha", abrir: trocarSenha }),
+  linha({ icone: "sair", titulo: "Sair", abrir: () => confirm("Sair da sua conta neste aparelho?") && sb.auth.signOut() }),
+];
+const conteudoDaConta = () => el("div", {}, perfil(), linhasDaConta());
 
 function trocarSenha() {
   const nova = el("input", { type: "password", autocomplete: "new-password", minlength: 8, required: true });
@@ -795,33 +789,26 @@ async function paginaConfig() {
   const { data: fluxos } = await sb.from("fluxos").select("*").eq("empresa_id", st.empresa.id).eq("gatilho", "padrao").order("criado_em").limit(1);
   if (st.aba !== "config") return;
   const ligados = (st.todosCanais ?? []).filter((c) => c.ativo), desligados = (st.todosCanais ?? []).filter((c) => !c.ativo);
-  const canal = (c) => linhaDeAjuste({
-    icone: c.tipo === "instagram" ? "camera" : "celular",
-    titulo: c.tipo === "instagram" ? c.numero_exibicao ?? "Instagram" : formatarFone(c.numero_exibicao) === c.numero_exibicao ? formatarFone(String(c.numero_exibicao ?? "").replace(/\D/g, "")) || "WhatsApp" : formatarFone(c.numero_exibicao),
-    detalhe: c.tipo === "instagram" ? "Instagram Direct" : "WhatsApp",
-    lado: el("span", { class: "pill " + (c.ativo ? "ok" : "") }, c.ativo ? "Ligado" : "Desligado"),
-    abrir: () => detalheDoCanal(c),
-  });
-  const ia = st.empresa.config?.ia;
-  cont.replaceChildren(el("div", { class: "pagina" }, el("div", { class: "estreita ajustes" },
-    el("h2", {}, "Ajustes"),
-    el("section", { class: "grupo" }, el("div", { class: "caixa cheia" }, conteudoDaConta())),
-    grupo("Empresa", [
-      linhaDeAjuste({ icone: "empresa", titulo: st.empresa.nome, detalhe: NEGOCIOS[segmento()], abrir: nomeDaEmpresa }),
-      linhaDeAjuste({ icone: "novo", titulo: "Trocar ou cadastrar empresa", detalhe: st.empresas.length > 1 ? `Você participa de ${st.empresas.length}` : null, abrir: escolherEmpresa }),
-    ]),
-    grupo("Canais", [
-      ...ligados.map(canal),
-      ehAdmin() && linhaDeAjuste({ icone: "novo", titulo: ligados.some((c) => c.tipo !== "instagram") ? "Conectar outro número" : "Conectar WhatsApp", detalhe: ligados.length ? null : "Nenhum número ligado ainda", abrir: conectarNumero }),
-      desligados.length && el("details", { class: "desligados" }, el("summary", {}, `Desligados (${desligados.length})`), desligados.map(canal)),
-    ]),
-    grupo("Atendimento", [
-      linhaDeAjuste({ icone: "assistente", titulo: ia?.nome || "Assistente", detalhe: "Como responde, quem comanda, horários e avisos", abrir: () => { st.aba = "assistente"; desenhar(); } }),
-      linhaDeAjuste({ icone: "raio", titulo: "Respostas rápidas", detalhe: st.respostas.length ? `${st.respostas.length} ${st.respostas.length === 1 ? "salva" : "salvas"}` : "Textos prontos para usar na conversa", abrir: abrirRespostas }),
-      linhaDeAjuste({ icone: "roteiro", titulo: "Roteiro de botões", detalhe: fluxos?.[0] ? "Personalizado" : "Padrão. Atende quando a assistente está desligada", abrir: () => abrirRoteiro(fluxos?.[0]) }),
-    ]),
-    el("p", { class: "rodape" }, "Cotidiana Atende, um sistema da ", el("a", { href: "https://cotidianasolucoes.com.br", target: "_blank", rel: "noopener" }, "Cotidiana Soluções"), ". ",
-      el("a", { href: "https://wa.me/5567998782528", target: "_blank", rel: "noopener" }, "Pedir ajuda")))));
+  const canal = (c) => {
+    const insta = c.tipo === "instagram", digitos = String(c.numero_exibicao ?? "").replace(/\D/g, "");
+    return linha({
+      icone: insta ? "camera" : "celular", titulo: insta ? c.numero_exibicao ?? "Instagram" : formatarFone(digitos) === digitos ? c.numero_exibicao ?? "WhatsApp" : formatarFone(digitos),
+      detalhe: el("span", {}, ponto(c.erro ? "erro" : c.ativo ? "ok" : ""), `${insta ? "Instagram" : "WhatsApp"}, ${c.erro ? "com problema" : c.ativo ? "ligado" : "desligado"}`),
+      abrir: () => detalheDoCanal(c),
+    });
+  };
+  cont.replaceChildren(el("div", { class: "pagina" }, el("div", {},
+    perfil(),
+    secao("Empresa", linha({ icone: "empresa", titulo: st.empresa.nome, detalhe: NEGOCIOS[segmento()], abrir: nomeDaEmpresa })),
+    secao("Canais",
+      ligados.map(canal),
+      ehAdmin() && linha({ icone: "novo", titulo: ligados.some((c) => c.tipo !== "instagram") ? "Conectar outro número" : "Conectar WhatsApp", abrir: conectarNumero }),
+      desligados.length > 0 && el("details", { class: "desligados" }, el("summary", {}, `Desligados (${desligados.length})`), desligados.map(canal))),
+    secao("Conversas",
+      linha({ icone: "raio", titulo: "Respostas rápidas", detalhe: st.respostas.length ? null : "Textos prontos para usar no atendimento", abrir: abrirRespostas }),
+      linha({ icone: "roteiro", titulo: "Roteiro de botões", detalhe: "Atende quando a assistente está desligada", abrir: () => abrirRoteiro(fluxos?.[0]) })),
+    secao("Conta", linhasDaConta()),
+    el("p", { class: "rodape" }, "Cotidiana Atende. ", el("a", { href: "https://wa.me/5567998782528", target: "_blank", rel: "noopener" }, "Pedir ajuda")))));
 }
 
 function nomeDaEmpresa() {
@@ -972,10 +959,10 @@ function abrirRespostas() {
     const atalho = el("input", { placeholder: "Ex.: endereco", maxlength: 30, required: true }), texto = el("textarea", { rows: 3, placeholder: "O texto que vai para o cliente", required: true });
     corpo.replaceChildren(
       el("p", { class: "muted", style: "margin-top:0" }, "Na conversa, digite / e o atalho para usar o texto."),
-      ...st.respostas.map((r) => el("div", { class: "item" }, el("div", {}, el("b", {}, "/" + r.atalho), el("div", { class: "muted" }, r.texto)),
+      ...st.respostas.map((r) => el("div", { class: "item" }, el("div", { class: "cresce" }, el("b", {}, "/" + r.atalho), el("small", {}, r.texto)),
         el("button", { class: "btn sec peq", onclick: async () => { if (!confirm(`Excluir /${r.atalho}?`)) return; await sb.from("respostas_rapidas").delete().eq("id", r.id); recarregar(); } }, "Excluir"))),
       el("form", {
-        class: "novo-item", onsubmit: async (e) => {
+        style: "margin-top:1.2rem", onsubmit: async (e) => {
           e.preventDefault();
           const { error } = await sb.from("respostas_rapidas").insert({ empresa_id: st.empresa.id, atalho: atalho.value.trim().replace(/^\//, "").replace(/\s+/g, "-"), texto: texto.value.trim() });
           if (error) return avisar(error.code === "23505" ? "Esse atalho já existe" : "Não consegui salvar.", true);
@@ -1003,7 +990,7 @@ async function abrirCliente(id) {
   const { data } = await sb.from("crm_clientes").select("contato_id").eq("id", id).maybeSingle();
   if (data?.contato_id) await abrirConversaDoContato(data.contato_id);
 }
-const assistente = criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segmento, papel, ehAdmin, abrirConversaDoContato, formatarFone });
+const assistente = criarAssistente({ sb, st, el, avisar, modal, erroDaFuncao, segmento, papel, ehAdmin, abrirConversaDoContato, formatarFone, linha, secao, ponto, acaoDoTopo });
 navigator.serviceWorker?.addEventListener("message", (e) => abrirCliente(e.data?.cliente));
 
 await inicio();
