@@ -83,5 +83,5 @@ export async function chamar(c: Contexto, r: Resposta, e: Qualquer, quem: string
     await somarAoLead(c, { resumo: curto(e.resumo, 500), ...(e.urgente ? { urgente: "Sim" } : {}) });
     await avisarEquipe(c.db, c.empresa.id, `${e.urgente ? "🚨 *URGENTE:*" : "🔔"} *${await nomeDe(c)} precisa de você.*\n${curto(e.resumo || e.motivo, 600)}\nAssuma a conversa pelo painel.`);
   }
-  return { ok: true, proximo: `Avise em uma frase que ${quem} vai continuar por aqui${e.urgente ? " e que já foi avisado da urgência" : ""}. Não prometa em quanto tempo.` };
+  return { ok: true, proximo: `Avise em uma frase que ${quem} vai continuar por aqui${e.urgente ? " e que já foi avisado da urgência" : ""}. Não prometa em quanto tempo.${e.urgente ? " Se há perigo agora, repita nesta mensagem o telefone de emergência: o que você escreveu antes desta ferramenta não chegou à pessoa." : ""}` };
 }

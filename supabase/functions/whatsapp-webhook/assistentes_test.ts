@@ -155,6 +155,16 @@ Deno.test({ name: "jurídico: anota o caso, reserva consulta e avisa a advogada;
   assert(enviados.some((e) => e.to === CHEFE && e.text.body.includes("URGENTE")) && lead.dados.urgente === "Sim");
 } });
 
+Deno.test({ name: "telefone de emergência dito antes da ferramenta sempre chega à pessoa", ...opcoes, fn: async () => {
+  await escritorio();
+  const comTexto = usa(["chamar_advogado", { resumo: "Violência em casa.", motivo: "Violência", urgente: true, humor: "aflito" }]);
+  comTexto.content.splice(1, 0, { type: "text", text: "Sinto muito. Se você está em perigo, ligue 190 agora. O 180 também orienta." } as any);
+  roteiro = [comTexto, texto("Já avisei a Dra. Marta. Ligue 180 se precisar.")];
+  await chega("ele me bateu", CLIENTE);
+  const t = textos().join("\n");
+  assert(t.startsWith("Se você está em perigo, ligue 190 agora.") && t.match(/180/g)!.length === 1);
+} });
+
 Deno.test({ name: "jurídico: sem IA cai no roteiro; nunca puxa conversa parada", ...opcoes, fn: async () => {
   await escritorio();
   Deno.env.delete("ANTHROPIC_API_KEY");

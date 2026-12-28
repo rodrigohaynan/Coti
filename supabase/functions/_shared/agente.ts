@@ -768,8 +768,8 @@ export async function licoes(c: Contexto): Promise<string> {
 /** Conversa com o modelo até a resposta final, usando as ferramentas pedidas. Soma o gasto no fim. */
 export async function conversar(
   c: Contexto,
-  { system, tools, messages, usar, effort = "low", voltas = 7, dica = " Se for importante, chame o corretor." }: {
-    system: Qualquer[]; tools: Qualquer[]; messages: Qualquer[]; usar: (nome: string, dados: Qualquer) => Promise<Qualquer>; effort?: string; voltas?: number; dica?: string;
+  { system, tools, messages, usar, effort = "low", voltas = 7, dica = " Se for importante, chame o corretor.", aoDescartar }: {
+    system: Qualquer[]; tools: Qualquer[]; messages: Qualquer[]; usar: (nome: string, dados: Qualquer) => Promise<Qualquer>; effort?: string; voltas?: number; dica?: string; aoDescartar?: (texto: string) => void;
   },
 ): Promise<string> {
   let entrada = 0, saida = 0, final = "";
@@ -794,6 +794,7 @@ export async function conversar(
         final = dito;
         break;
       }
+      if (dito) aoDescartar?.(dito); // o que vem junto com uma ferramenta não chega à pessoa
       messages.push({ role: "assistant", content: m.content }); // com o raciocínio, sem alterar
       const resultados = [];
       for (const b of usos) {
@@ -822,6 +823,20 @@ export async function conversar(
   return final;
 }
 
+const EMERGENCIA = /\b(?:190|192|193|180|188)\b|0800[ -]?722[ -]?6001/g;
+/** Telefone de emergência dito antes de acionar uma ferramenta se perderia: volta para o começo da resposta. */
+export function comEmergencia(final: string, antes: string[]): string {
+  const numeros = (t: string) => (t.match(EMERGENCIA) ?? []).map((n) => n.replace(/\D/g, ""));
+  const ja = new Set(numeros(final)), frases: string[] = [];
+  for (const f of antes.flatMap((t) => t.split(/(?<=[.!?])\s+|\n+/))) {
+    const novos = numeros(f).filter((n) => !ja.has(n));
+    if (!novos.length) continue;
+    novos.forEach((n) => ja.add(n));
+    frases.push(f.trim());
+  }
+  return frases.length ? `${frases.join(" ")}\n\n${final}` : final;
+}
+
 export async function atender(c: Contexto, turnos: Turno[], a: Atendente = IMOVEIS_CLIENTE): Promise<Resposta> {
   const r: Resposta = { textos: [], acoes: [], transferir: false, encerrar: false, alterou: false };
   const messages: Qualquer[] = arrumarTurnos(turnos);
@@ -840,8 +855,10 @@ export async function atender(c: Contexto, turnos: Turno[], a: Atendente = IMOVE
       text: await a.situacao(c) + (turnos.some((t) => t.role === "assistant") ? "" : "\nEsta é a sua primeira mensagem para ele: apresente-se em poucas palavras."),
     },
   ];
-  let final = await conversar(c, { system, tools: [...a.ferramentas, ...(sistema?.ferramentas ?? [])], messages, usar, ...(a.imoveis ? {} : { dica: " Se for importante, chame alguém da equipe." }) });
+  const antes: string[] = [];
+  let final = await conversar(c, { system, tools: [...a.ferramentas, ...(sistema?.ferramentas ?? [])], messages, usar, ...(a.imoveis ? {} : { dica: " Se for importante, chame alguém da equipe.", aoDescartar: (t: string) => antes.push(t) }) });
   if (!final && r.transferir) final = a.transferida;
+  final = comEmergencia(final, antes);
   if (!final && !r.encerrar) throw new ErroIA("A IA não respondeu");
   r.textos = baloes(a.imoveis ? await falarSemCodigo(c, final) : final);
   return r;
