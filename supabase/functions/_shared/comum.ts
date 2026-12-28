@@ -68,7 +68,7 @@ const nomeDe = async (c: Contexto) => (c.simular ? null : (await ficha(c))?.nome
 export async function perguntar(c: Contexto, r: Resposta, e: Qualquer, quem: string) {
   const n = r.acoes.length;
   await base(c, r, "perguntar_ao_corretor", e);
-  r.acoes.splice(n, 1, `Perguntou a ${quem}: ${e.pergunta ?? ""}`);
+  r.acoes.splice(n, 1, `Mandou a pergunta para ${quem}: ${e.pergunta ?? ""}`);
   if (!c.simular) await avisarEquipe(c.db, c.empresa.id, `❓ *${await nomeDe(c)} quer saber:* ${curto(e.pergunta, 300)}\nResponda pelo painel, na conversa.`);
   return { ok: true, proximo: `Diga que vai confirmar isso com ${quem} e que a resposta chega por aqui. Se fizer sentido, siga com outro ponto.` };
 }
