@@ -273,16 +273,63 @@ const telaCheia = (sim) => document.querySelector(".app")?.classList.toggle("no-
 // ---------------------------------------------------------------------
 // Conversas
 // ---------------------------------------------------------------------
+// Fotos de perfil: o arquivo é fechado, então o painel pede um link temporário
+const fotos = new Map(); // caminho → { url, ate }
+async function abrirFotos() {
+  const faltam = [...new Set(st.conversas.map((c) => c.contatos?.foto).filter((f) => f && !(fotos.get(f)?.ate > Date.now())))];
+  if (!faltam.length) return;
+  const { data } = await sb.storage.from("perfis").createSignedUrls(faltam, 86400);
+  for (const f of data ?? []) if (f.signedUrl) fotos.set(f.path, { url: f.signedUrl, ate: Date.now() + 12 * 3600e3 });
+  if (st.aba !== "conversas") return;
+  desenharLista();
+  desenharTopoChat();
+}
+function avatar(contato) {
+  const url = fotos.get(contato?.foto)?.url;
+  return el("div", { class: "avatar" }, iniciais(contato?.nome || ""),
+    url ? el("img", { src: url, alt: "", onerror: (e) => e.currentTarget.remove() }) : null);
+}
+/** Só no WhatsApp: a Meta não entrega a foto do cliente, então a pessoa escolhe uma. */
+function escolherFoto(c) {
+  const entrada = el("input", { type: "file", accept: "image/*" });
+  entrada.addEventListener("change", async () => {
+    if (!entrada.files[0]) return;
+    try {
+      const img = await createImageBitmap(entrada.files[0]);
+      const lado = Math.min(img.width, img.height);
+      const canvas = Object.assign(document.createElement("canvas"), { width: 400, height: 400 });
+      canvas.getContext("2d").drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 400, 400);
+      const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+      const caminho = `${c.empresa_id}/${c.contatos.id}-${Date.now()}.jpg`;
+      const { error } = await sb.storage.from("perfis").upload(caminho, blob, { contentType: "image/jpeg" });
+      if (error) throw error;
+      await trocarFoto(c, caminho);
+      avisar("Foto adicionada");
+    } catch (e) {
+      avisar(e.message || "Não foi possível usar esta foto", true);
+    }
+  });
+  entrada.click();
+}
+async function trocarFoto(c, caminho) {
+  const antiga = c.contatos.foto;
+  const { error } = await sb.from("contatos").update({ foto: caminho }).eq("id", c.contatos.id);
+  if (error) throw error;
+  if (antiga) await sb.storage.from("perfis").remove([antiga]);
+  await carregarConversas(true);
+}
+
 async function carregarConversas(redesenhar) {
   if (!st.empresa) return;
   const { data, error } = await sb.from("conversas")
-    .select("*, contatos(nome, wa_id, tags)")
+    .select("*, contatos(id, nome, wa_id, tags, foto)")
     .eq("empresa_id", st.empresa.id)
     .order("ultima_mensagem_em", { ascending: false, nullsFirst: false })
     .limit(300);
   if (error) return avisar(error.message, true);
   st.conversas = data ?? [];
   if (st.atual) st.atual = st.conversas.find((c) => c.id === st.atual.id) ?? st.atual;
+  abrirFotos();
   if (redesenhar) {
     if (st.aba === "conversas") {
       desenharLista();
@@ -320,7 +367,7 @@ function desenharLista() {
     ...(visiveis.length
       ? visiveis.map((c) =>
         el("div", { class: "item-conversa" + (st.atual?.id === c.id ? " atual" : "") + (c.nao_lidas ? " nova" : ""), onclick: () => abrirConversa(c) },
-          el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
+          avatar(c.contatos),
           el("div", { style: "min-width:0" },
             el("div", { class: "nome" }, nomeContato(c)),
             el("div", { class: "previa" }, c.ultima_mensagem ?? "")),
@@ -386,7 +433,7 @@ function desenharTopoChat() {
         desenharLista();
       },
     }, ic("voltar")),
-    el("div", { class: "avatar" }, iniciais(c.contatos?.nome || "")),
+    avatar(c.contatos),
     el("div", { class: "quem" },
       el("b", {}, nomeContato(c)),
       el("small", {}, ponto({ aguardando: "espera", humano: "ok" }[c.status] ?? ""), { bot: "Com a assistente", aguardando: "Esperando você", humano: "Com você", encerrada: "Encerrada" }[c.status])),
@@ -410,8 +457,12 @@ function menuDaConversa(topo, c, mudar) {
     desenharTopoChat();
     desenharLista();
   };
+  const noWhatsApp = /^\d+$/.test(c.contatos?.wa_id ?? "");
+  const tirarFoto = () => trocarFoto(c, null).then(() => avisar("Foto retirada"), (e) => avisar(e.message, true));
   const m = el("div", { class: "menu", role: "menu" },
-    /^\d+$/.test(c.contatos?.wa_id ?? "") ? el("button", { role: "menuitem", onclick: async () => { await navigator.clipboard.writeText(formatarFone(c.contatos.wa_id)); avisar("Telefone copiado"); } }, `Copiar ${formatarFone(c.contatos.wa_id)}`) : null,
+    noWhatsApp ? el("button", { role: "menuitem", onclick: () => escolherFoto(c) }, c.contatos.foto ? "Trocar foto" : "Adicionar foto") : null,
+    noWhatsApp && c.contatos.foto ? el("button", { role: "menuitem", onclick: tirarFoto }, "Tirar foto") : null,
+    noWhatsApp ? el("button", { role: "menuitem", onclick: async () => { await navigator.clipboard.writeText(formatarFone(c.contatos.wa_id)); avisar("Telefone copiado"); } }, `Copiar ${formatarFone(c.contatos.wa_id)}`) : null,
     c.status !== "bot" ? el("button", { role: "menuitem", onclick: devolver }, comIA ? "Devolver à assistente" : "Devolver ao robô") : null,
     el("button", { role: "menuitem", class: "perigo", onclick: () => confirm("Encerrar esta conversa?") && mudar({ status: "encerrada" }, "Conversa encerrada") }, "Encerrar conversa"));
   topo.append(m);

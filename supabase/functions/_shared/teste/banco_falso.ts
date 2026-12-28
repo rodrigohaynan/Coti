@@ -28,6 +28,13 @@ const UNICOS: Record<string, string[][]> = {
 export class BancoFalso {
   tabelas: Record<string, Linha[]> = {};
   rpcs: { nome: string; args: any }[] = [];
+  arquivos: Record<string, Uint8Array> = {};
+  storage = {
+    from: (balde: string) => ({
+      upload: (c: string, b: Uint8Array) => (this.arquivos[`${balde}/${c}`] = b, Promise.resolve({ error: null })),
+      remove: (cs: string[]) => (cs.forEach((c) => delete this.arquivos[`${balde}/${c}`]), Promise.resolve({ error: null })),
+    }),
+  };
   private seq = 0;
 
   linhas(t: string) {

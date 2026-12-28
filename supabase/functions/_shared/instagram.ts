@@ -128,6 +128,15 @@ export async function perfil(igsid: string, token: string): Promise<{ nome: stri
   const p = await ig(`${semPrefixo(igsid)}?fields=name,username`, token).catch(() => null);
   return p ? { nome: p.name || (p.username ? "@" + p.username : ""), usuario: p.username ?? "" } : null;
 }
+/** Foto de perfil. null: a pessoa não tem foto. Erro: a Meta não respondeu, e a foto guardada continua valendo. */
+export async function fotoDoPerfil(igsid: string, token: string): Promise<{ bytes: Uint8Array; tipo: string } | null> {
+  const { profile_pic } = await ig(`${semPrefixo(igsid)}?fields=profile_pic`, token);
+  if (!profile_pic) return null;
+  const r = await fetch(profile_pic, { signal: AbortSignal.timeout(15000) });
+  const tipo = (r.headers.get("content-type") ?? "").split(";")[0];
+  if (!r.ok || !/^image\/(jpeg|png|webp)$/.test(tipo)) throw new Error(`Foto de perfil: ${r.status} ${tipo}`);
+  return { bytes: new Uint8Array(await r.arrayBuffer()), tipo };
+}
 
 // ---------------------------------------------------------------------
 // Leitura

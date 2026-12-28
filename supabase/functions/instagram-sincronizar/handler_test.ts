@@ -73,6 +73,10 @@ function preparar() {
     }
     const uma = Object.values(conversas).flat().find((m) => m.id === p);
     if (uma) return Response.json(uma);
+    if (p === "555" && url.searchParams.get("fields") === "profile_pic") {
+      modo.pediuFoto = (modo.pediuFoto ?? 0) + 1;
+      return modo.fotoFalha ? erro(2, "temporário") : Response.json(modo.semPerfil ? {} : { profile_pic: "https://x.cdninstagram.com/p.jpg" });
+    }
     if (p === "555") return Response.json({ name: "Ana Souza", username: "ana.s" });
     return erro(100, "?");
   }) as any;
@@ -412,4 +416,22 @@ Deno.test({ name: "cartão automático do Instagram não tira o robô; código d
   await ler();
   igual([conversa().status, enviados.length], ["bot", 1]);
   igual(JSON.stringify(enviados[0]).includes("A casa do Jardim Nashville custa R$ 259.000. Veja: https://site.com/imovel/115"), true);
+} });
+
+Deno.test({ name: "foto de perfil: guarda cópia, não repete, mantém se a Meta falhar e tira se a pessoa tirou", ...opcoes, fn: async () => {
+  preparar();
+  await conectar();
+  const vencida = new Date(Date.now() - 1000).toISOString();
+  const c: any = { id: "k", empresa_id: "emp", wa_id: "ig:555", nome: "Ana", interno: false, foto_vence: vencida };
+  db.linhas("contatos").push(c, { id: "z", empresa_id: "emp", wa_id: "5567999990000", interno: false, foto_vence: vencida });
+  await ler();
+  await ler();
+  igual([c.foto, Object.keys(db.arquivos), modo.pediuFoto], ["emp/k.jpg", ["perfis/emp/k.jpg"], 1]);
+  c.foto_vence = vencida, modo.fotoFalha = true;
+  await ler();
+  await ler();
+  igual([c.foto, modo.pediuFoto], ["emp/k.jpg", 2]);
+  c.foto_vence = vencida, modo.fotoFalha = false, modo.semPerfil = true;
+  await ler();
+  igual([c.foto, Object.keys(db.arquivos)], [null, []]);
 } });

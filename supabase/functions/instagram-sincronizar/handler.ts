@@ -3,7 +3,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { completarFicha, iaDisponivel, iaLiberada, iaLigada, passouDoLimite } from "../_shared/agente.ts";
 import { avisar } from "../_shared/avisos.ts";
 import { respondeuPergunta } from "../_shared/pergunta.ts";
-import { assinar, comoRecebida, type Conta, conversasRecentes, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
+import { assinar, comoRecebida, type Conta, conversasRecentes, fotoDoPerfil, type MensagemIG, perfil, renovarToken } from "../_shared/instagram.ts";
 import { tokenRecusado } from "../_shared/whatsapp.ts";
 import { processarMensagem, respostaPendente } from "../whatsapp-webhook/handler.ts";
 
@@ -129,6 +129,29 @@ export async function sincronizar(db: SupabaseClient, canal: Qualquer) {
     if (novo) await db.from("canais_segredos").update({ access_token: novo, atualizado_em: new Date().toISOString() }).eq("canal_id", canal.id);
   }
   await Promise.all(entradas);
+  await atualizarFotos(db, canal.empresa_id, token).catch((e) => console.error("Fotos", e));
+}
+
+/** Guarda uma cópia da foto de perfil, porque o link da Meta vence em poucos dias. Poucas por vez, e confere de novo a cada 15 dias. */
+async function atualizarFotos(db: SupabaseClient, empresaId: string, token: string) {
+  const { data, error } = await db.from("contatos").select("id, wa_id, foto").eq("empresa_id", empresaId).eq("interno", false)
+    .ilike("wa_id", "ig:%").lt("foto_vence", new Date().toISOString()).order("foto_vence").limit(5);
+  if (error) throw error;
+  await Promise.all((data ?? []).map(async (c) => {
+    const vence = (dias: number) => new Date(Date.now() + dias * DIA).toISOString();
+    // Marca antes de buscar: se a foto falhar, tenta amanhã em vez de repetir a cada leitura
+    await db.from("contatos").update({ foto_vence: vence(1) }).eq("id", c.id);
+    try {
+      const f = await fotoDoPerfil(c.wa_id, token);
+      const caminho = `${empresaId}/${c.id}.jpg`;
+      const perfis = db.storage.from("perfis");
+      const { error } = f ? await perfis.upload(caminho, f.bytes, { contentType: f.tipo, upsert: true }) : c.foto ? await perfis.remove([c.foto]) : { error: null };
+      if (error) throw error;
+      await db.from("contatos").update({ foto: f ? caminho : null, foto_vence: vence(15) }).eq("id", c.id);
+    } catch (e) {
+      console.error("Foto", c.id, String((e as Error)?.message ?? e));
+    }
+  }));
 }
 
 async function garantirContato(db: SupabaseClient, empresaId: string, m: MensagemIG, token: string): Promise<string | undefined> {
