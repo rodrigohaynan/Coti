@@ -289,18 +289,31 @@ export async function enviar(phoneNumberId: string, token: string, payload: Reco
   }
 }
 
-/** Cria e publica um formulário (Flow) na conta do WhatsApp. Se o nome já existir publicado, usa o que está lá. */
-export async function criarFluxo(wabaId: string, token: string, nome: string, definicao: unknown): Promise<string> {
-  const { data } = await graph(`${wabaId}/flows?fields=id,name,status&limit=100`, token);
-  const pronto = ((data ?? []) as Qualquer[]).find((f) => f.name === nome && f.status === "PUBLISHED");
-  if (pronto) return pronto.id;
-  const rascunho = ((data ?? []) as Qualquer[]).some((f) => f.name === nome);
-  const r = await graph(`${wabaId}/flows`, token, {
-    method: "POST",
-    body: JSON.stringify({ name: rascunho ? `${nome}_${Date.now()}` : nome, categories: ["OTHER"], flow_json: JSON.stringify(definicao), publish: true }),
-  });
-  if (r?.validation_errors?.length) throw new ErroWhatsApp(`Formulário recusado: ${JSON.stringify(r.validation_errors).slice(0, 400)}`);
-  return String(r.id);
+/**
+ * Formulário (Flow) pronto para enviar. Conta ainda não verificada não publica (erro de "integridade"):
+ * aí ele segue em modo de teste, que só serve para quem é da casa.
+ */
+export async function criarFluxo(wabaId: string, token: string, nome: string, definicao: unknown): Promise<{ id: string; modo: "published" | "draft" }> {
+  const buscar = async () => ((await graph(`${wabaId}/flows?fields=id,name,status,validation_errors&limit=100`, token)).data ?? []) as Qualquer[];
+  const rascunhoDe = (l: Qualquer[]) => l.find((f) => f.name === nome && f.status === "DRAFT" && !f.validation_errors?.length);
+  const lista = await buscar();
+  const pronto = lista.find((f) => f.name === nome && f.status === "PUBLISHED");
+  if (pronto) return { id: String(pronto.id), modo: "published" };
+  const rascunho = rascunhoDe(lista);
+  try {
+    if (rascunho) await graph(`${rascunho.id}/publish`, token, { method: "POST" });
+    else {
+      const r = await graph(`${wabaId}/flows`, token, { method: "POST", body: JSON.stringify({ name: nome, categories: ["OTHER"], flow_json: JSON.stringify(definicao), publish: true }) });
+      if (r?.validation_errors?.length) throw new ErroWhatsApp(`Formulário recusado: ${JSON.stringify(r.validation_errors).slice(0, 400)}`);
+      return { id: String(r.id), modo: "published" };
+    }
+    return { id: String(rascunho.id), modo: "published" };
+  } catch (e) {
+    const d = rascunho ?? rascunhoDe(await buscar());
+    if (!d) throw e;
+    console.error("formulário não publicado", e);
+    return { id: String(d.id), modo: "draft" };
+  }
 }
 
 /** Marca como lida e, se pedido, mostra "digitando…" (some ao enviar ou após 25s). */

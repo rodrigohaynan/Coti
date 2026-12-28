@@ -44,20 +44,22 @@ export const FORMULARIO = {
 };
 
 /** Id do formulário deste número. Cria no primeiro uso; se a Meta recusar, só tenta de novo depois de um dia. */
-async function formularioDe(db: SupabaseClient, canalId: string, token: string): Promise<string | null> {
+async function formularioDe(db: SupabaseClient, canalId: string, token: string): Promise<{ id: string; modo: string } | null> {
   const { data: canal } = await db.from("canais_whatsapp").select("id, waba_id, fluxo_lista").eq("id", canalId).maybeSingle();
   const f = (canal as Qualquer)?.fluxo_lista;
-  if (f?.id) return f.id;
-  if (!canal || (f?.em && Date.now() - Date.parse(f.em) < DIA)) return null;
+  // Em modo de teste, uma vez por dia confere se a Meta já deixa publicar
+  const recente = f?.em && Date.now() - Date.parse(f.em) < DIA;
+  if (f?.id && (f.modo === "published" || recente)) return f;
+  if (!canal || recente) return null;
   let novo: Qualquer;
   try {
-    novo = { id: await criarFluxo((canal as Qualquer).waba_id, token, "cotidiana_lista_de_marcar", FORMULARIO) };
+    novo = { ...(await criarFluxo((canal as Qualquer).waba_id, token, "cotidiana_lista_de_marcar", FORMULARIO)), em: new Date().toISOString() };
   } catch (e) {
     console.error("formulário da lista", e);
     novo = { erro: String((e as Error)?.message ?? e).slice(0, 500), em: new Date().toISOString() };
   }
   await db.from("canais_whatsapp").update({ fluxo_lista: novo }).eq("id", canalId);
-  return novo.id ?? null;
+  return novo.id ? novo : null;
 }
 
 export interface ItemDaLista {
@@ -72,14 +74,14 @@ export async function mandarLista(
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to: o.para, type: "interactive" };
   const historico = `${o.aviso ? o.aviso + "\n" : ""}Lista ${o.lista}, para marcar:\n${o.itens.map((i) => `☐ ${i.item}`).join("\n")}`;
   const texto = corta(`${o.aviso ? o.aviso + "\n\n" : ""}*${o.lista}*\n${o.itens.map((i) => `☐ ${i.item}`).join("\n")}`, 1024);
-  const id = await formularioDe(db, o.canalId, o.token);
-  if (id) {
+  const form = await formularioDe(db, o.canalId, o.token);
+  if (form) {
     const itens = o.itens.slice(0, POR_VEZ).map((i) => ({ id: i.id, title: corta(i.item, 30), description: i.item.length > 30 ? corta(i.item, 300) : "" }));
     const foi = await o.enviar({
       ...base,
       interactive: {
         type: "flow", body: { text: texto },
-        action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `lista:${crypto.randomUUID()}`, flow_id: id, flow_cta: "Marcar itens", flow_action: "navigate", flow_action_payload: { screen: "LISTA", data: { titulo: corta(o.lista, 60), itens } } } },
+        action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `lista:${crypto.randomUUID()}`, flow_id: form.id, mode: form.modo, flow_cta: "Marcar itens", flow_action: "navigate", flow_action_payload: { screen: "LISTA", data: { titulo: corta(o.lista, 60), itens } } } },
       },
     }, historico, "interactive");
     if (foi) return "marcar";

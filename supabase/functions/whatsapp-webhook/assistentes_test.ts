@@ -320,7 +320,7 @@ Deno.test({ name: "lista de marcar: formulário, risca vários, devolve o que fa
   const f = enviados[0].interactive;
   igual([f.type, f.action.parameters.flow_id, f.action.parameters.flow_action_payload.data.itens.length], ["flow", "F1", 4]);
   assert(f.action.parameters.flow_action_payload.data.itens.every((i: any) => i.title.length <= 30) && f.action.parameters.flow_action_payload.data.itens[2].description.includes("220"));
-  igual(db.linhas("canais_whatsapp")[0].fluxo_lista, { id: "F1" });
+  igual([db.linhas("canais_whatsapp")[0].fluxo_lista.id, f.action.parameters.mode], ["F1", "published"]);
 
   const responder = (ids: string[], token = f.action.parameters.flow_token) =>
     chega({ type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { name: "flow", body: "Sent", response_json: JSON.stringify({ flow_token: token, marcados: ids }) } } }, OUTRA);
@@ -347,6 +347,18 @@ Deno.test({ name: "lista de marcar: formulário, risca vários, devolve o que fa
   enviados = [];
   await chega({ type: "interactive", interactive: { type: "list_reply", list_reply: { id: "riscar:li1", title: "Amaciante" } } }, OUTRA);
   assert(db.linhas("pessoal_listas")[1].feito_em && enviados[0].interactive.action.sections[0].rows.length === 3);
+
+  // Conta não verificada: publica não, mas o rascunho vai em modo de teste
+  db.linhas("canais_whatsapp")[0].fluxo_lista = null;
+  let criado = false;
+  fluxosMeta = async (_u, init) => {
+    if (init?.method !== "POST") return Response.json({ data: criado ? [{ id: "R1", name: "cotidiana_lista_de_marcar", status: "DRAFT", validation_errors: [] }] : [] });
+    criado = true;
+    return Response.json({ error: { message: "Requisitos de integridade não atendidos", code: 139000 } }, { status: 400 });
+  };
+  enviados = [];
+  await pedir();
+  igual([enviados[0].interactive.type, enviados[0].interactive.action.parameters.flow_id, enviados[0].interactive.action.parameters.mode], ["flow", "R1", "draft"]);
 
   // Quem não é da casa não risca nada
   roteiro = [texto("Oi!")];
