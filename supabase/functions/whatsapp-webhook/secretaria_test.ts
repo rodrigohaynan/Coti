@@ -118,6 +118,7 @@ Deno.test({ name: "só os telefones autorizados mandam; os demais são clientes"
   assert(nomes[0].includes("alterar_imovel") && nomes[1].includes("alterar_imovel"));
   assert(!nomes[2].includes("alterar_imovel") && nomes[2].includes("enviar_imovel"));
   igual(avisos.length, 0); // falar com ela não gera aviso
+  igual(db.linhas("contatos").map((k) => !!k.interno), [true, true, false]);
   igual(db.linhas("crm_clientes").length, 2); // o Danilo e o cliente de agora: nenhuma ficha para o corretor
   db.linhas("ia_empresas")[0].secretaria = [];
   roteiro = [texto("Oi!")];

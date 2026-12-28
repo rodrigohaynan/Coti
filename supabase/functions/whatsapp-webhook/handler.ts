@@ -97,7 +97,7 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
   const { data: contato, error: erroContato } = await db
     .from("contatos")
     .upsert({ empresa_id: canal.empresa_id, wa_id: ev.wa_id }, { onConflict: "empresa_id,wa_id" })
-    .select("id, nome, tags")
+    .select("id, nome, tags, interno")
     .single();
   if (erroContato) throw erroContato;
   if (!contato.nome && ev.nome) {
@@ -157,7 +157,7 @@ export async function respostaPendente(db: SupabaseClient, conversa: Qualquer, e
   }
   const { data: canal } = await db.from("canais_whatsapp")
     .select("id, empresa_id, ativo, phone_number_id, empresas(nome, segmento, config)").eq("id", conversa.canal_id).maybeSingle();
-  const { data: contato } = await db.from("contatos").select("id, nome, tags, wa_id").eq("id", conversa.contato_id).maybeSingle();
+  const { data: contato } = await db.from("contatos").select("id, nome, tags, wa_id, interno").eq("id", conversa.contato_id).maybeSingle();
   const { data: segredo } = await db.from("canais_segredos").select("access_token").eq("canal_id", conversa.canal_id).maybeSingle();
   if (!canal?.ativo || !contato || !segredo) return null;
   return () =>
@@ -206,6 +206,11 @@ export async function atenderConversa(
 
   // O próprio corretor escrevendo: a assistente vira secretária dele, sem aviso nem roteiro de cliente
   const secretaria = !instagram && comIA && (await ehChefe(db, canal.empresa_id, ev.wa_id));
+  // Número do próprio corretor não é cliente: some do CRM. Se deixar de ser da secretária, volta
+  if (!instagram && comIA && !!contato.interno !== !!secretaria) {
+    contato.interno = !!secretaria;
+    await db.from("contatos").update(secretaria ? { interno: true, cliente_id: null } : { interno: false }).eq("id", contato.id);
+  }
   if (secretaria) {
     const estado = conversa.fluxo_estado ?? {};
     if (conversa.status !== "bot" || !estado.secretaria) {
