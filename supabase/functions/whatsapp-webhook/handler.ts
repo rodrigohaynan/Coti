@@ -130,6 +130,8 @@ export async function processarMensagem(db: SupabaseClient, ev: MensagemRecebida
 
   // Reação (curtida) fica no histórico, mas não é mensagem: nada a responder, nada não lido
   if (ev.formato === "reaction") return;
+  // Perfil do próprio corretor no Instagram: fica no histórico, sem resposta do robô nem aviso
+  if (contato.interno && ev.wa_id.startsWith("ig:")) return;
   await db.rpc("registrar_entrada", { p_conversa: conversa.id, p_texto: resumoMensagem(ev), p_quando: quando });
 
   if (ev.referral) {
