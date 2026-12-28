@@ -260,9 +260,32 @@ function desenhar() {
 function acaoDoTopo(rotulo, fazer) {
   document.getElementById("acao")?.replaceChildren(el("button", { class: "icone-solto", "aria-label": rotulo, title: rotulo, onclick: fazer }, ic("novo")));
 }
+// Foto que não abriu (internet caiu, por exemplo): some o ícone de imagem quebrada e tenta de novo sozinha
+const SEM_FOTO = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+const quebradas = new Map(); // img → { url, vezes }
+let relogioFotos;
+function tentarFotos() {
+  for (const [img, f] of quebradas) {
+    if (!img.isConnected || ++f.vezes > 12) { quebradas.delete(img); continue; }
+    const teste = new Image();
+    teste.onload = () => { quebradas.delete(img); img.src = f.url; };
+    teste.src = f.url;
+  }
+  if (!quebradas.size) relogioFotos = clearInterval(relogioFotos);
+}
+window.addEventListener("online", tentarFotos);
+function imagem(url) {
+  const img = el("img", { alt: "", src: url, loading: "lazy" });
+  img.addEventListener("error", () => {
+    quebradas.set(img, { url, vezes: 0 });
+    img.src = SEM_FOTO;
+    relogioFotos ??= setInterval(tentarFotos, 5000);
+  });
+  return img;
+}
 const linha = ({ icone, foto, titulo, detalhe, lado, abrir, apagado }) =>
   el(abrir ? "button" : "div", { class: "item" + (apagado ? " apagado" : ""), onclick: abrir },
-    foto ? el("img", { src: foto, alt: "", loading: "lazy" }) : icone ? ic(icone) : null,
+    foto ? imagem(foto) : icone ? ic(icone) : null,
     el("span", { class: "cresce" }, el("b", {}, titulo), detalhe ? el("small", {}, detalhe) : null),
     lado ?? null, abrir ? ic("seta") : null);
 const secao = (titulo, ...linhas) => el("section", { class: "secao" }, titulo ? el("h2", {}, titulo) : null, linhas.flat().filter(Boolean));
@@ -287,7 +310,7 @@ async function abrirFotos() {
 function avatar(contato) {
   const url = fotos.get(contato?.foto)?.url;
   return el("div", { class: "avatar" }, iniciais(contato?.nome || ""),
-    url ? el("img", { src: url, alt: "", onerror: (e) => e.currentTarget.remove() }) : null);
+    url ? imagem(url) : null);
 }
 /** Só no WhatsApp: a Meta não entrega a foto do cliente, então a pessoa escolhe uma. */
 function escolherFoto(c) {
