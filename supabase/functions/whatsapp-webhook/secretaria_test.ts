@@ -462,3 +462,60 @@ Deno.test("avisos pessoais: antecedência, repetição no fim do mês e frases",
   igual(textoDoAviso(d, t("2027-01-09T18:00:00Z"), z).titulo, "📌 Amanhã");
   igual(textoDoAviso(d, t("2027-01-10T06:00:00Z"), z).titulo, "📌 Daqui a 12 horas");
 });
+
+Deno.test({ name: "visita: pede confirmação ao cliente de manhã, antes de fechar a janela, ou avisa o corretor", ...opcoes, fn: async () => {
+  const { confirmarVisitas, horaDeConfirmar, textoConfirmacao } = await import("../_shared/confirmacao.ts");
+  const z = "America/Campo_Grande", as = (d: string, h: string) => Date.parse(instante(d, h, z));
+  igual(horaDeConfirmar("2026-12-28", "09:00", z), as("2026-12-28", "07:00"));
+  igual(horaDeConfirmar("2026-12-28", "14:00", z), as("2026-12-28", "08:00"));
+  igual(horaDeConfirmar("2026-12-28", "07:30", z), as("2026-12-27", "18:30"));
+  igual(textoConfirmacao("⭐ Fulano de Tal ⭐", { tipo: "Casa", bairro: "Monte Castelo" }, "Rodrigo", "2026-12-28", "09:00", "2026-12-28", "07:00"),
+    "Bom dia, Fulano! Sua visita à casa do Monte Castelo com o Rodrigo é hoje, às 9h. Está tudo certo para você?");
+  const novo = async (hora: string, entrada: number, status = "Confirmada") => {
+    await preparar();
+    Object.assign(db.linhas("crm_clientes")[0], { contato_id: "k" });
+    db.linhas("contatos").push({ id: "k", empresa_id: "emp", wa_id: "5567999990000", nome: "Danilo", cliente_id: "cl" });
+    db.linhas("conversas").push({ id: "cc", empresa_id: "emp", contato_id: "k", canal_id: "canal", status: "humano", fluxo_estado: { ia: true }, ultima_entrada_em: new Date(entrada).toISOString() });
+    db.linhas("crm_visitas").push({ id: "v", empresa_id: "emp", cliente_id: "cl", imovel_id: "im12", data: "2026-12-28", hora: `${hora}:00`, duracao: 60, status, criado_em: new Date(entrada).toISOString() });
+  };
+  const rodar = (d: string, h: string) => Promise.all([confirmarVisitas(db as any, as(d, h)), confirmarVisitas(db as any, as(d, h))]);
+  // Última mensagem às 15h21 da véspera, visita às 9h
+  await novo("09:00", as("2026-12-27", "15:21"));
+  await rodar("2026-12-28", "06:50");
+  igual(enviados.length, 0);
+  await rodar("2026-12-28", "07:00");
+  await rodar("2026-12-28", "07:10");
+  igual([enviados.length, avisos.length], [1, 1]);
+  assert(textos()[0].startsWith("Bom dia, Danilo! Sua visita à casa do Tiradentes") && db.linhas("conversas")[0].fluxo_estado.visita_perguntada === "hoje às 9h");
+  // Mudou o horário: confirma de novo
+  db.linhas("crm_visitas")[0].hora = "15:00:00";
+  await rodar("2026-12-28", "08:00");
+  igual(enviados.length, 2);
+  // A janela fecha antes da manhã: escreve na véspera, uma vez; de manhã, avisa o corretor
+  await novo("09:00", as("2026-12-26", "20:00"));
+  await rodar("2026-12-27", "18:20");
+  igual(enviados.length, 0);
+  await rodar("2026-12-27", "18:40");
+  await rodar("2026-12-27", "19:00");
+  igual(enviados.length, 1);
+  assert(textos()[0].includes("é amanhã, às 9h"));
+  avisos = [];
+  await rodar("2026-12-28", "07:00");
+  igual([enviados.length, avisos.length], [1, 1]);
+  // Corretor já escreveu hoje, cliente já falou hoje, ou visita cancelada: nada
+  await novo("14:00", as("2026-12-27", "15:00"));
+  db.linhas("mensagens").push({ id: "m", conversa_id: "cc", direcao: "saida", autor: "atendente", criado_em: new Date(as("2026-12-28", "07:30")).toISOString() });
+  await rodar("2026-12-28", "08:00");
+  await novo("14:00", as("2026-12-28", "07:40"));
+  await rodar("2026-12-28", "08:00");
+  await novo("14:00", as("2026-12-27", "15:00"), "Cancelada");
+  await rodar("2026-12-28", "08:00");
+  igual([enviados.length, avisos.length], [0, 0]);
+  // Ainda sem o ok do corretor: quem recebe o aviso é ele; depois do ok, o cliente recebe
+  await novo("09:00", as("2026-12-27", "15:21"), "A confirmar");
+  await rodar("2026-12-27", "18:00");
+  igual([enviados.length, avisos.length], [0, 1]);
+  db.linhas("crm_visitas")[0].status = "Confirmada";
+  await rodar("2026-12-28", "07:00");
+  igual(enviados.length, 1);
+} });

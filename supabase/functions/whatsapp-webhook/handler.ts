@@ -229,6 +229,14 @@ export async function atenderConversa(
   // No Direct o robô só fala com a chave do cartão ligada, mesmo em conversa que já era dele
   if (instagram && !(comIA && empresa?.config?.ia?.instagram === true)) return await passarParaCorretor(resumoMensagem(ev));
 
+  // Resposta ao pedido de confirmação da visita: o corretor fica sabendo na hora
+  if (conversa.fluxo_estado?.visita_perguntada) {
+    await avisarCorretor(`Sobre a visita (${conversa.fluxo_estado.visita_perguntada}): ${resumoMensagem(ev)}`);
+    const { visita_perguntada: _, ...resto } = conversa.fluxo_estado;
+    conversa.fluxo_estado = resto;
+    await db.from("conversas").update({ fluxo_estado: resto }).eq("id", conversa.id);
+  }
+
   let enviadas = 0;
   let avisouToken = false;
   let recusada = ""; // a Meta não aceitou a resposta, e não é problema de token

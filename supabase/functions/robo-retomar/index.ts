@@ -1,6 +1,7 @@
 // Chamada a cada 10 minutos pelo agendador do banco (pg_cron). Retoma conversas antes de fechar a janela de 24 horas.
 // Deploy sem verificação de JWT: a chave do agendador é conferida aqui.
 import { clienteAdmin } from "../_shared/supabase.ts";
+import { confirmarVisitas } from "../_shared/confirmacao.ts";
 import { ensaiar, ensaiarAtendimento, ensaiarPessoal, ensaiarSegmento, mandarListaPessoal, retomarTudo } from "../_shared/retomada.ts";
 
 Deno.serve(async (req) => {
@@ -13,7 +14,8 @@ Deno.serve(async (req) => {
   if (empresa && pessoal && Array.isArray(mensagens)) return Response.json(await ensaiarPessoal(db, String(empresa), mensagens));
   if (empresa && Array.isArray(mensagens)) return Response.json(await ensaiarAtendimento(db, String(empresa), mensagens, conversa));
   if (ensaio) return Response.json(await ensaiar(db, String(ensaio)));
-  const trabalho = retomarTudo(db).catch((e) => console.error("robo retomar", e));
+  const trabalho = confirmarVisitas(db).catch((e) => console.error("confirmar visitas", e))
+    .then(() => retomarTudo(db)).catch((e) => console.error("robo retomar", e));
   // deno-lint-ignore no-explicit-any
   const runtime = (globalThis as any).EdgeRuntime;
   if (runtime?.waitUntil) runtime.waitUntil(trabalho);
