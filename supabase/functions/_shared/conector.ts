@@ -65,6 +65,46 @@ async function pedir(c: Pick<Conector, "url" | "segredo">, corpo: Qualquer): Pro
   return JSON.parse(cru);
 }
 
+const PDFS = 3, PDF_MAXIMO = 10 * 1024 * 1024;
+/** Baixa um PDF do próprio sistema. Outro endereço, redirecionamento ou outro tipo de arquivo: recusa. */
+async function baixarPdf(c: Pick<Conector, "url">, endereco: unknown): Promise<Uint8Array> {
+  const url = enderecoPublico(endereco);
+  if (!url || new URL(url).hostname !== new URL(c.url).hostname) throw new Error("Endereço de PDF fora do sistema");
+  const r = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20000) });
+  if (!r.ok || Number(r.headers.get("content-length") ?? 0) > PDF_MAXIMO) {
+    await r.body?.cancel();
+    throw new Error(`PDF não veio (${r.status})`);
+  }
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if (bytes.length > PDF_MAXIMO || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("O arquivo não é um PDF");
+  return bytes;
+}
+const nomeDoPdf = (v: unknown) => (String(v ?? "").replace(/\.pdf$/i, "").replace(/[^\p{L}\p{N} ._()-]/gu, "").trim().slice(0, 80) || "documento") + ".pdf";
+
+/** Tira `arquivos` da resposta, manda cada PDF na conversa e conta à IA o que foi e o que não foi. */
+async function entregarPdfs(c: Contexto, con: Conector, res: Qualquer, jaFoi: Set<string>): Promise<Qualquer> {
+  if (!Array.isArray(res?.arquivos)) return res;
+  const { arquivos, ...resto } = res, foi: string[] = [], naoFoi: string[] = [];
+  for (const a of arquivos.slice(0, PDFS)) {
+    const nome = nomeDoPdf(a?.nome), url = String(a?.url ?? "");
+    let ok = jaFoi.has(url);
+    if (!ok && !c.simular && c.enviarPdf) {
+      try {
+        ok = await c.enviarPdf(await baixarPdf(con, url), nome);
+      } catch (e) {
+        console.error("PDF do sistema", e);
+      }
+      if (ok) jaFoi.add(url);
+    }
+    (ok ? foi : naoFoi).push(nome);
+  }
+  return {
+    ...resto,
+    ...(foi.length ? { arquivos_enviados: foi, sobre_os_arquivos: "Já estão nesta conversa, como documento. Só avise; não mande o link do PDF." } : {}),
+    ...(naoFoi.length ? { arquivos_nao_enviados: naoFoi, sobre_os_nao_enviados: c.simular ? "Teste: no WhatsApp, o PDF vai como documento." : "Não deu para anexar. Não diga que mandou o arquivo; se houver link do PDF, mande o link." } : {}),
+  };
+}
+
 /** Confere o que o sistema declarou. Ferramenta malfeita fica de fora. */
 export function lerFerramentas(lista: unknown): FerramentaExterna[] {
   const saida: FerramentaExterna[] = [];
@@ -92,6 +132,7 @@ export async function doSistema(c: Contexto, quem: "cliente" | "equipe") {
   const con = await conectorDe(c.db, c.empresa.id);
   const minhas = (con?.ferramentas ?? []).filter((f) => f.quem === "todos" || f.quem === quem);
   if (!con || !minhas.length) return null;
+  const jaFoi = new Set<string>(); // PDFs mandados nesta resposta
   return {
     ferramentas: minhas.map((f) => ({ name: PREFIXO + f.nome, description: f.descricao, input_schema: f.campos })),
     instrucoes: `\n\n# Sistema da empresa\nAs ferramentas que começam com "${PREFIXO}" falam com ${con.nome || "o sistema da empresa"}, que é a fonte certa para o que ele cobre: consulte antes de responder e nunca complete de cabeça. Ele já sabe com quem você está falando pelo telefone${
@@ -103,11 +144,12 @@ export async function doSistema(c: Contexto, quem: "cliente" | "equipe") {
       if (c.simular && f.grava) return { ok: true, teste: "Simulação: nada foi gravado no sistema. Responda como se tivesse dado certo." };
       const wa = c.contato?.wa_id ?? "";
       try {
-        return await pedir(con, {
+        const res = await pedir(con, {
           acao: "usar", versao: 1, ferramenta: f.nome, dados: dados ?? {}, quem,
           contato: { telefone: wa && !ehInstagram(wa) ? wa : null, canal: ehInstagram(wa) ? "instagram" : "whatsapp", nome: c.contato?.nome ?? null },
           conversa: c.conversaId ?? null, teste: !!c.simular,
         });
+        return await entregarPdfs(c, con, res, jaFoi);
       } catch (e) {
         console.error("sistema", f.nome, e);
         return { erro: "O sistema da empresa não respondeu agora." };

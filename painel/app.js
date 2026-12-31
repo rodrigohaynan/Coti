@@ -528,7 +528,7 @@ function desenharMensagens(rolar) {
       itens.push(el("div", { class: "separador" }, dia));
       diaAnterior = dia;
     }
-    const temMidia = m.direcao === "entrada" && m.conteudo?.midia_id;
+    const temMidia = m.direcao === "entrada" ? m.conteudo?.midia_id : m.conteudo?.document?.id;
     const rotulos = { image: "Ver imagem", audio: "Ouvir áudio", video: "Ver vídeo", document: "Abrir documento", sticker: "Ver figurinha" };
     const check = m.direcao === "saida"
       ? el("span", { class: m.status === "lida" ? "lida" : m.status === "falhou" ? "falhou" : "", title: m.erro ?? "" },

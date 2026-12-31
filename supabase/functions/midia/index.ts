@@ -21,7 +21,7 @@ Deno.serve(async (req) => {
   if (!(await papelNaEmpresa(db, usuario.id, msg.empresa_id))) return json({ erro: "Sem acesso" }, 403);
 
   // deno-lint-ignore no-explicit-any
-  const midiaId = (msg.conteudo as any)?.midia_id;
+  const midiaId = (msg.conteudo as any)?.midia_id ?? (msg.conteudo as any)?.document?.id; // recebida ou PDF que a assistente mandou
   if (!midiaId) return json({ erro: "Mensagem sem mídia" }, 400);
 
   // deno-lint-ignore no-explicit-any

@@ -56,6 +56,19 @@ Recebe `{ "acao": "apresentar", "versao": 1 }` e devolve o que a assistente pode
 
 Devolva qualquer JSON curto. Para explicar uma falha à assistente, devolva 200 com `{ "erro": "Pedido não encontrado" }`.
 
+### Mandar um PDF
+
+Para a pessoa receber um PDF como documento na conversa, inclua `arquivos` (até 3):
+
+```json
+{ "pedido": "EC-25", "pdf_do_pedido": "https://seusistema.com.br/pdf/abc", "arquivos": [{ "url": "https://seusistema.com.br/pdf/abc", "nome": "Pedido EC-25.pdf" }] }
+```
+
+- O Atende baixa e envia antes do texto da assistente. O endereço precisa ser do mesmo domínio do conector, em HTTPS, sem redirecionamento, com um PDF de até 10 MB.
+- Quem tiver o endereço abre o arquivo: use um código longo e impossível de adivinhar.
+- `arquivos` não chega à IA. Ela recebe `arquivos_enviados` ou `arquivos_nao_enviados`. Devolva o link também fora de `arquivos`: é o que ela manda se o envio falhar, no Direct do Instagram e na retomada.
+- Só devolva `arquivos` quando for para mandar. Consulta que se repete na conversa mandaria o PDF de novo.
+
 ## Regras de segurança
 
 - **Decida o que mostrar por `contato.telefone`**, que vem confirmado pela Meta. O que está em `dados` foi escrito pela IA a partir da conversa e pode ser tentativa de ver dado de outra pessoa.

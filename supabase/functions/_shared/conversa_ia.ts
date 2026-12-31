@@ -20,7 +20,7 @@ import type { Pessoa } from "./pessoas.ts";
 import { atendenteDe, oficioDe, quemAssume } from "./segmentos.ts";
 import { nomeDoImovel } from "./nomes.ts";
 import { conversasRecentes, ehInstagram, semCartoes } from "./instagram.ts";
-import { baixarMidia, type MensagemRecebida, payloadImagem, payloadSaida } from "./whatsapp.ts";
+import { baixarMidia, type MensagemRecebida, payloadDocumento, payloadImagem, payloadSaida, subirPdf } from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Qualquer = any;
@@ -69,6 +69,16 @@ export async function atenderComIA(e: Entrada): Promise<boolean> {
     contato: { id: e.contato.id, nome: e.contato.nome, wa_id: ev.wa_id },
     conversaId: conversa.id,
     enviarPronta: (payload, texto, tipo) => e.enviarSaida(payload, texto, tipo),
+    enviarPdf: async (bytes, nome) => {
+      if (ehInstagram(ev.wa_id)) return false; // o Direct não recebe documento
+      try {
+        const id = await subirPdf(ev.phone_number_id, e.token, bytes, nome);
+        return await e.enviarSaida(payloadDocumento(ev.wa_id, id, nome), `📄 ${nome}`, "document", true);
+      } catch (erro) {
+        console.error("PDF", erro);
+        return false;
+      }
+    },
     enviarImovel: async (imovel, fotos, ficha) => {
       const soTexto = () => e.enviarSaida(payloadSaida(ev.wa_id, { tipo: "texto", texto: ficha }), ficha, "texto");
       if (!fotos.length) return { fotos: 0, ficha: await soTexto() };
