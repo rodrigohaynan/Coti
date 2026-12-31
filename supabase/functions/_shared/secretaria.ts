@@ -638,7 +638,7 @@ export async function obedecer(c: Trabalho, turnos: Turno[], oficio: Oficio = IM
     usar: async (nome, dados) => {
       if (!sistema || !ehDoSistema(nome)) return await oficio.executar(c, r, nome, dados);
       const res = await sistema.usar(nome, dados);
-      if (sistema.grava(nome) && !res?.erro) r.alterou = true;
+      if ((sistema.grava(nome) && !res?.erro) || res?.arquivos_enviados) r.alterou = true;
       return res;
     },
     effort: "medium",

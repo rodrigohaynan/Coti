@@ -32,6 +32,8 @@ export interface Contexto {
   simular?: boolean; // teste no CRM: consulta de verdade, mas não grava nem envia
   /** Manda uma mensagem pronta (lista, formulário) nesta conversa. false = a Meta recusou. */
   enviarPronta?: (payload: Record<string, unknown>, texto: string, tipo: string) => Promise<boolean>;
+  /** Manda um PDF nesta conversa. false = não foi (Direct, ou a Meta recusou). */
+  enviarPdf?: (bytes: Uint8Array, nome: string) => Promise<boolean>;
   enviarImovel?: (imovel: Imovel, fotos: string[], ficha: string) => Promise<{ fotos: number; ficha: boolean }>;
 }
 export interface Resposta {
@@ -848,7 +850,9 @@ export async function atender(c: Contexto, turnos: Turno[], a: Atendente = IMOVE
     if (!ehDoSistema(nome) || !sistema) return await a.executar(c, r, nome, dados);
     r.acoes.push(`Sistema da empresa: ${nome.replace("sistema_", "").replace(/_/g, " ")}`);
     if (sistema.grava(nome) && !c.simular) r.alterou = true;
-    return await sistema.usar(nome, dados);
+    const res = await sistema.usar(nome, dados);
+    if (res?.arquivos_enviados) r.alterou = true; // o PDF já saiu: não descarta a resposta nem manda de novo
+    return res;
   };
   const system = [
     { type: "text", text: a.instrucoes(c.empresa, noInstagram(c)) + (sistema?.instrucoes ?? "") + await licoes(c), cache_control: { type: "ephemeral" } },

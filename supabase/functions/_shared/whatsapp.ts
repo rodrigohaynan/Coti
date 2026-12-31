@@ -216,6 +216,11 @@ export function payloadImagem(para: string, link: string, legenda?: string) {
   };
 }
 
+/** PDF já guardado na Meta (subirPdf). */
+export function payloadDocumento(para: string, id: string, nome: string) {
+  return { messaging_product: "whatsapp", recipient_type: "individual", to: para, type: "document", document: { id, filename: nome } };
+}
+
 export function payloadTemplate(para: string, nome: string, idioma = "pt_BR", parametros: string[] = []) {
   return {
     messaging_product: "whatsapp",
@@ -252,7 +257,8 @@ export const tokenRecusado = (e: unknown) => e instanceof ErroWhatsApp && [0, 10
 async function graph(caminho: string, token: string, init: RequestInit = {}): Promise<Qualquer> {
   const resp = await fetch(`${GRAPH}/${caminho}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    // Em formulário, quem define o Content-Type é o fetch
+    headers: { Authorization: `Bearer ${token}`, ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...(init.headers ?? {}) },
   });
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
@@ -287,6 +293,17 @@ export async function enviar(phoneNumberId: string, token: string, payload: Reco
     if (!(e instanceof ErroWhatsApp) || e.codigo !== 131030 || !alt) throw e;
     return await mandar({ ...payload, to: alt });
   }
+}
+
+/** Guarda um PDF na Meta e devolve o id. Assim a recusa aparece na hora, e não depois que a assistente já disse que mandou. */
+export async function subirPdf(phoneNumberId: string, token: string, bytes: Uint8Array, nome: string): Promise<string> {
+  const f = new FormData();
+  f.set("messaging_product", "whatsapp");
+  f.set("type", "application/pdf");
+  f.set("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" }), nome);
+  const id = (await graph(`${phoneNumberId}/media`, token, { method: "POST", body: f, signal: AbortSignal.timeout(20000) }))?.id;
+  if (!id) throw new ErroWhatsApp("A Meta não guardou o arquivo");
+  return String(id);
 }
 
 /** Id do formulário (Flow) publicado. Cria, ou publica o rascunho que ficou. Empresa não verificada na Meta não publica: "Blocked by Integrity" (139000). */

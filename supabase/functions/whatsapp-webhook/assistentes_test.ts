@@ -30,6 +30,8 @@ const dia = (n: number) => {
 
 let fluxosMeta = async (_u: string, init: any): Promise<Response> => Response.json(init?.method === "POST" ? { id: "F1", success: true, validation_errors: [] } : { data: [] });
 let chamadas: any[] = [];
+let pdf = async (_url: string): Promise<Response> => new Response("%PDF-1.7 pedido");
+let guardados: any[] = [], recusaPdf = false;
 let sistema = async (init: any): Promise<Response> => (chamadas.push(init), Response.json({}));
 let n = 0;
 const falsoFetch = async (url: any, init?: any) => {
@@ -43,7 +45,13 @@ const falsoFetch = async (url: any, init?: any) => {
     const saida = typeof r === "function" ? r(c) : r;
     return saida instanceof Response ? saida : Response.json(saida);
   }
+  if (url.includes(".teste.com.br/pdf/")) return await pdf(url);
   if (url.startsWith("https://sistema.teste.com.br/")) return await sistema(init);
+  if (url.endsWith("/PNID/media")) {
+    if (recusaPdf) return Response.json({ error: { message: "Media upload error", code: 131053 } }, { status: 400 });
+    guardados.push({ tipo: init.headers["Content-Type"], produto: init.body.get("messaging_product"), nome: init.body.get("file").name, texto: await init.body.get("file").text() });
+    return Response.json({ id: `ARQ${guardados.length}` });
+  }
   if (/\/flows|\/publish$/.test(url)) return await fluxosMeta(url, init);
   if (url.includes("nominatim")) return Response.json([{ lat: "-20.5320476", lon: "-54.6131346", display_name: "Rua X, Tiradentes" }]);
   if (url.includes("groq.com")) return Response.json({ text: "quero marcar uma visita" });
@@ -269,6 +277,43 @@ Deno.test({ name: "conector: só o dono liga, chamada assinada, telefone vem da 
   assert(chamadas.at(-1)[0].erro);
   // Trocar o endereço gera chave nova e desliga até testar de novo
   assert((await acao("dono", { acao: "conector_salvar", url: "https://outro.teste.com.br/" })).dados.segredo !== certo && !db.linhas("conectores")[0].ativo);
+} });
+
+Deno.test({ name: "conector: o PDF do sistema vai como documento, uma vez, e a IA sabe se foi", ...opcoes, fn: async () => {
+  await escritorio("geral");
+  const url = "https://sistema.teste.com.br/pdf/abc";
+  let arquivos: any = [{ url, nome: "Pedido EC-25 / ../x.pdf" }];
+  sistema = async (init) => Response.json({ pedido: "EC-25", pdf_do_pedido: url, recebido: JSON.parse(init.body).ferramenta, arquivos });
+  db.linhas("conectores").push({ empresa_id: "emp", url: "https://sistema.teste.com.br/atende", segredo: "s", nome: "Loja", ativo: true, ferramentas: lerFerramentas([
+    { nome: "acompanhar_pedido", descricao: "Mostra o pedido do cliente.", grava: false },
+  ]) });
+  guardados = [], recusaPdf = false;
+  let r: any[] = [];
+  const pedir = async (vezes: number, quem = CLIENTE) => {
+    enviados = [], r = [], roteiro = [usa(...Array.from({ length: vezes }, () => ["sistema_acompanhar_pedido", {}] as [string, any])), (c: any) => (r = resultados(c), texto("Pronto!"))];
+    await chega("me manda o pdf", quem);
+  };
+  await pedir(2);
+  igual(guardados, [{ tipo: undefined, produto: "whatsapp", nome: "Pedido EC-25  ..x.pdf", texto: "%PDF-1.7 pedido" }]);
+  igual(enviados.map((e) => e.type), ["document", "text"]); // antes do texto, e uma vez só
+  igual(enviados[0].document, { id: "ARQ1", filename: "Pedido EC-25  ..x.pdf" });
+  assert(r.every((x) => x.arquivos === undefined && x.arquivos_enviados.length === 1 && x.pedido === "EC-25"));
+  igual(db.linhas("mensagens").filter((m) => m.tipo === "document").map((m) => [m.direcao, m.conteudo.document.id]), [["saida", "ARQ1"]]);
+  await pedir(1, CHEFE); // a equipe também recebe
+  igual([enviados[0].type, enviados[0].to], ["document", CHEFE]);
+
+  const falhou = () => igual([enviados.map((e) => e.type), r[0].arquivos_nao_enviados.length, r[0].arquivos_enviados, r[0].pdf_do_pedido], [["text"], 1, undefined, url]);
+  recusaPdf = true, await pedir(1), falhou();
+  recusaPdf = false;
+  for (const ruim of ["https://outro.teste.com.br/pdf/abc", "http://sistema.teste.com.br/pdf/abc", "https://sistema.teste.com.br.mal.com/pdf/abc"]) arquivos = [{ url: ruim, nome: "x" }], await pedir(1), falhou();
+  arquivos = [{ url, nome: "x" }];
+  pdf = async () => new Response("<html>login</html>"), await pedir(1), falhou();
+  pdf = async () => new Response("%PDF-1.7 pedido");
+
+  // Teste no painel: nada sai
+  enviados = [], guardados = [], roteiro = [usa(["sistema_acompanhar_pedido", {}]), (c: any) => (r = resultados(c), texto("Pronto!"))];
+  await tratarAcao(db as any, "u", "dono", { empresa_id: "emp", acao: "simular", mensagens: [{ de: "cliente", texto: "pdf" }] });
+  igual([enviados.length, guardados.length, r[0].arquivos_nao_enviados.length], [0, 0, 1]);
 } });
 
 Deno.test({ name: "comercial: monta o pedido e passa para a equipe", ...opcoes, fn: async () => {
